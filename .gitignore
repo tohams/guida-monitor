@@ -1,0 +1,22 @@
+# dati personali e della serata
+impostazioni.json
+sessioni/
+eventi_*.txt
+*.csv
+PHD2_GuideLog_*.txt
+Autorun_Log_*.txt
+
+# build
+build/
+dist/
+*.spec
+__pycache__/
+*.pyc
+
+# sistema
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# note per Claude Code (restano sul PC)
+CLAUDE.md

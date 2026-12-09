@@ -1,0 +1,863 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guida Monitor</title>
+<link rel="icon" type="image/png" href="icona.png">
+<style>
+:root{
+  --bg:#07090f; --bg2:#0c1019; --card:#10151f; --card2:#151b28; --line:#1f2737; --line2:#2a3447;
+  --tx:#e7ecf5; --tx2:#9aa6bb; --tx3:#647089;
+  --ra:#4ea1ff; --dec:#ff4f8b; --ok:#3ddc97; --warn:#ffb547; --err:#ff5d5d; --acc:#8b7bff; --flip:#c58bff; --af:#4fd1ff;
+  --glow:0 0 0 1px rgba(255,255,255,.02), 0 10px 30px rgba(0,0,0,.35);
+  --r:16px;
+}
+:root.rosso{
+  --bg:#0a0000; --bg2:#100101; --card:#140303; --card2:#1a0404; --line:#2a0808; --line2:#3a0b0b;
+  --tx:#ff6a5a; --tx2:#c4453a; --tx3:#7d2a24; --ra:#ff6a5a; --dec:#b8322a; --ok:#e0493c; --warn:#ff7a5c;
+  --err:#ff3b2f; --acc:#d9483c; --flip:#d9483c; --af:#d9483c;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);
+  font:14px/1.35 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+body{background:radial-gradient(1200px 600px at 75% -200px,#16204a33,transparent 70%),var(--bg)}
+:root.rosso body{background:var(--bg)}
+.num{font-variant-numeric:tabular-nums;font-feature-settings:"tnum"}
+button{font:inherit;color:inherit;cursor:pointer}
+/* ---------- barra alta */
+header{display:flex;align-items:center;gap:14px;padding:12px 20px;border-bottom:1px solid var(--line);
+  background:linear-gradient(var(--bg2),transparent);position:sticky;top:0;z-index:5;backdrop-filter:blur(8px)}
+.logo{display:flex;align-items:center;gap:10px;font-weight:650;letter-spacing:.2px;font-size:15px}
+.logo svg{width:26px;height:26px}
+.chips{display:flex;gap:8px;margin-left:8px;flex-wrap:wrap}
+.chip{display:flex;align-items:center;gap:7px;padding:5px 10px;border-radius:999px;background:var(--card);
+  border:1px solid var(--line);color:var(--tx2);font-size:12.5px;white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--tx3)}
+.dot.on{background:var(--ok);box-shadow:0 0 10px var(--ok)}
+.dot.off{background:var(--err)}
+.sp{flex:1}
+.clock{font-size:20px;font-weight:600;color:var(--tx2);letter-spacing:.5px}
+.btn{display:flex;align-items:center;gap:8px;padding:9px 16px;border-radius:12px;border:1px solid var(--line2);
+  background:var(--card);font-weight:600;font-size:13.5px;transition:.15s}
+.btn:hover{border-color:var(--tx3);background:var(--card2)}
+.btn svg{width:17px;height:17px}
+.btn.flip{border-color:#c58bff55;color:var(--flip)}
+.btn.flip.attivo{background:var(--flip);color:#14081f;border-color:var(--flip);box-shadow:0 0 24px #c58bff66}
+.btn.agg{border-color:#3ddc9766;color:var(--ok);text-decoration:none}
+.btn.agg:hover{background:#3ddc9718}
+.btn.fine{border-color:#ff6b6b55;color:var(--err)}
+.btn.fine:hover{background:#ff6b6b18}
+.field select{width:100%;padding:9px 10px;border-radius:10px;border:1px solid var(--line2);background:var(--card2);color:var(--tx);font:inherit}
+.sez{margin:18px 0 4px;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--tx3)}
+.modal{position:fixed;inset:0;background:#000a;display:none;place-items:center;z-index:60}
+.modal.open{display:grid}
+.modal .box{width:min(440px,92vw);background:var(--card, #111a2c);border:1px solid var(--line2);border-radius:18px;padding:24px}
+.modal h2{margin:0 0 8px;font-size:20px}.modal p{margin:0 0 20px;color:var(--tx2, #a9b6cc);line-height:1.5}
+.modal .actions{display:flex;gap:10px;justify-content:flex-end}
+.btn.pausa.attivo{background:var(--warn);color:#201300;border-color:var(--warn);box-shadow:0 0 24px #ffb54766}
+.ibtn{width:40px;height:40px;display:grid;place-items:center;border-radius:12px;border:1px solid var(--line2);background:var(--card)}
+.ibtn:hover{border-color:var(--tx3)}
+.ibtn svg{width:19px;height:19px}
+/* ---------- griglia */
+main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:16px;padding:16px 20px 20px}
+.col{display:flex;flex-direction:column;gap:16px;min-width:0}
+.card{background:linear-gradient(180deg,var(--card),var(--bg2));border:1px solid var(--line);border-radius:var(--r);
+  box-shadow:var(--glow);padding:16px 18px;position:relative;min-width:0}
+.card h3{margin:0 0 10px;font-size:12px;font-weight:600;color:var(--tx3);text-transform:uppercase;letter-spacing:1.4px;
+  display:flex;align-items:center;gap:8px}
+.card h3 .r{margin-left:auto;text-transform:none;letter-spacing:0;font-weight:500;color:var(--tx3)}
+/* ---------- valore principale */
+.hero{display:grid;grid-template-columns:220px 1fr;gap:22px;align-items:center}
+.gauge{position:relative;width:220px;height:220px}
+.gauge canvas{width:220px;height:220px}
+.gauge .v{position:absolute;inset:0;display:grid;place-items:center;text-align:center}
+.gauge .big{font-size:44px;font-weight:700;letter-spacing:-1.5px;line-height:1}
+.gauge .lab{font-size:11.5px;color:var(--tx3);text-transform:uppercase;letter-spacing:1.5px;margin-top:6px}
+.stato{display:inline-flex;align-items:center;gap:9px;padding:7px 14px;border-radius:999px;font-weight:650;font-size:14px;
+  background:#3ddc9718;color:var(--ok);border:1px solid #3ddc9744}
+.stato .dot{background:currentColor;box-shadow:0 0 10px currentColor}
+.stato.warn{background:#ffb54718;color:var(--warn);border-color:#ffb54744}
+.stato.err{background:#ff5d5d1c;color:var(--err);border-color:#ff5d5d55;animation:pulse 1s infinite}
+.stato.flip{background:#c58bff1c;color:var(--flip);border-color:#c58bff55}
+.stato.af{background:#4fd1ff18;color:var(--af);border-color:#4fd1ff44}
+.stato.mute{background:#ffffff0a;color:var(--tx2);border-color:var(--line2)}
+@keyframes pulse{50%{opacity:.55}}
+.sub{color:var(--tx2);margin:10px 0 16px;min-height:19px}
+.axes{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}
+.ax{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+.ax .k{font-size:11.5px;color:var(--tx3);text-transform:uppercase;letter-spacing:1.2px;display:flex;align-items:center;gap:6px}
+.ax .k i{width:9px;height:9px;border-radius:3px;display:inline-block}
+.ax .v{font-size:26px;font-weight:650;margin-top:2px}
+.ax .v small{font-size:14px;color:var(--tx3);font-weight:500}
+.bar{height:5px;border-radius:9px;background:var(--line);margin-top:8px;overflow:hidden}
+.bar>div{height:100%;border-radius:9px;transition:width .5s}
+/* ---------- grafico */
+.chartbox{height:300px;position:relative}
+.chartbox canvas{width:100%;height:100%;display:block}
+.seg{display:flex;background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:3px;gap:2px}
+.seg button{border:0;background:none;padding:4px 10px;border-radius:7px;color:var(--tx2);font-size:12px}
+.seg button.on{background:var(--line2);color:var(--tx)}
+.legend{display:flex;gap:14px;font-size:12px;color:var(--tx2);margin-top:8px;flex-wrap:wrap}
+.legend span{display:flex;align-items:center;gap:6px}
+.legend i{width:14px;height:3px;border-radius:2px;display:inline-block}
+/* ---------- montatura */
+.mount{display:grid;grid-template-columns:1fr 170px;gap:12px;align-items:stretch}
+.mount canvas{width:100%;height:300px;display:block;cursor:grab;border-radius:12px;
+  background:radial-gradient(400px 260px at 50% 30%,#18213a55,transparent 70%)}
+.kv{display:flex;flex-direction:column;gap:9px;justify-content:center}
+.kv div{display:flex;flex-direction:column;border-bottom:1px solid var(--line);padding-bottom:7px}
+.kv span{font-size:11px;color:var(--tx3);text-transform:uppercase;letter-spacing:1.1px}
+.kv b{font-size:17px;font-weight:600}
+/* ---------- oggetto */
+.search{display:flex;gap:8px}
+.search input{flex:1;background:var(--card2);border:1px solid var(--line2);border-radius:11px;padding:10px 13px;color:var(--tx);
+  font:inherit;outline:none}
+.search input:focus{border-color:var(--acc);box-shadow:0 0 0 3px #8b7bff22}
+.search button{border-radius:11px;border:1px solid var(--line2);background:var(--card2);padding:0 13px;color:var(--tx2)}
+.objname{font-size:22px;font-weight:650;margin:14px 0 2px}
+.objsub{color:var(--tx3);font-size:12.5px}
+.countdown{margin:14px 0 6px;padding:12px 14px;border-radius:12px;background:linear-gradient(90deg,#c58bff1f,transparent);
+  border:1px solid #c58bff33;display:flex;align-items:center;gap:14px}
+.countdown .t{font-size:30px;font-weight:700;color:var(--flip);letter-spacing:-.5px}
+.countdown .d{color:var(--tx2);font-size:12.5px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.mini{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.mini>span{font-size:10.5px;color:var(--tx3);text-transform:uppercase;letter-spacing:1px;display:block}
+.mini b{font-size:15.5px;font-weight:600}
+.altbox{height:150px;margin-top:12px}
+.altbox canvas{width:100%;height:100%;display:block}
+.empty{color:var(--tx3);padding:18px 0 4px;text-align:center}
+/* ---------- riga bassa */
+.row2{display:grid;grid-template-columns:1.3fr 1fr;gap:16px}
+.events{max-height:230px;overflow:auto;display:flex;flex-direction:column;gap:2px;padding-right:4px}
+.ev{display:grid;grid-template-columns:64px 12px 1fr;gap:8px;align-items:center;padding:6px 4px;border-radius:8px;font-size:13px}
+.ev:hover{background:var(--card2)}
+.ev .h{color:var(--tx3);font-size:12px}
+.ev .b{width:8px;height:8px;border-radius:50%}
+.cam{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.wifi{display:flex;gap:3px;align-items:flex-end;height:18px}
+.wifi i{width:5px;border-radius:2px;background:var(--line2)}
+.wifi i.on{background:var(--ok)}
+/* ---------- impostazioni */
+.drawer{position:fixed;inset:0;background:#0009;display:none;z-index:20;backdrop-filter:blur(3px)}
+.drawer.open{display:block}
+.panel{position:absolute;right:0;top:0;bottom:0;width:420px;max-width:100%;background:var(--bg2);border-left:1px solid var(--line);
+  padding:22px;overflow:auto;box-shadow:-30px 0 60px #000a}
+.panel h2{margin:0 0 4px;font-size:20px}
+.panel .desc{color:var(--tx3);margin-bottom:18px}
+.field{margin:16px 0}
+.field label{display:flex;justify-content:space-between;font-weight:600;margin-bottom:8px}
+.field label em{font-style:normal;color:var(--acc);font-weight:700;font-size:18px}
+.field small{color:var(--tx3);display:block;margin-top:6px}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.field input[type=text],.field input[type=number]{width:100%;background:var(--card2);border:1px solid var(--line2);border-radius:10px;
+  padding:9px 11px;color:var(--tx);font:inherit}
+.toggle{display:flex;justify-content:space-between;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.sw{width:44px;height:25px;border-radius:99px;background:var(--line2);position:relative;border:0}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:19px;height:19px;border-radius:50%;background:#fff;transition:.2s}
+.sw.on{background:var(--ok)}
+.sw.on::after{left:22px}
+details{margin-top:18px;border-top:1px solid var(--line);padding-top:12px}
+summary{cursor:pointer;color:var(--tx2);font-weight:600}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.actions{display:flex;gap:10px;margin-top:22px}
+.primary{background:var(--acc);border:0;color:#fff;border-radius:11px;padding:11px 18px;font-weight:650}
+.ghost{background:none;border:1px solid var(--line2);border-radius:11px;padding:11px 16px;color:var(--tx2)}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(30px);opacity:0;background:var(--card2);
+  border:1px solid var(--line2);padding:11px 18px;border-radius:12px;transition:.3s;z-index:30;box-shadow:var(--glow)}
+.toast.show{opacity:1;transform:translateX(-50%)}
+.offline{position:fixed;inset:0;background:#000c;display:none;place-items:center;z-index:40;text-align:center;font-size:18px}
+.imgtabs{margin-left:auto}
+.imgbox{position:relative;border-radius:12px;overflow:hidden;background:#000;aspect-ratio:16/9;border:1px solid var(--line);cursor:zoom-in}
+.imgbox img{width:100%;height:100%;object-fit:contain;display:block}
+.imgbox .fov{position:absolute;border:1.5px solid #ff4f8bcc;box-shadow:0 0 0 9999px #0006;border-radius:2px;pointer-events:none}
+.imgbox .fov span{position:absolute;top:-20px;left:0;font-size:11px;color:#ff8fb3;white-space:nowrap}
+.imgbox .vuoto{position:absolute;inset:0;display:grid;place-items:center;color:var(--tx3);text-align:center;padding:20px;cursor:default}
+.imginfo{color:var(--tx3);font-size:12.5px;margin-top:8px;min-height:17px}
+:root.rosso .imgbox img{filter:grayscale(1) sepia(1) saturate(6) hue-rotate(-50deg) brightness(.7)}
+.lightbox{position:fixed;inset:0;background:#000e;z-index:50;display:none;place-items:center;cursor:zoom-out}
+.lightbox.open{display:grid}
+.lightbox img{max-width:96vw;max-height:94vh}
+@media (max-width:1100px){main{grid-template-columns:1fr}.row2{grid-template-columns:1fr}}
+::-webkit-scrollbar{width:8px}::-webkit-scrollbar-thumb{background:var(--line2);border-radius:9px}
+
+/* ---- configurazione guidata */
+.wiz{position:fixed;inset:0;z-index:80;display:none;place-items:center;background:radial-gradient(ellipse at 50% 30%,#13234a,#05080f 75%)}
+.wiz.open{display:grid}
+.wiz .box{width:min(860px,94vw);max-height:94vh;overflow:auto;background:#0c1220ee;border:1px solid var(--line2);border-radius:22px;padding:30px 34px;box-shadow:0 30px 90px #000a}
+.wiz .top{display:flex;align-items:center;gap:14px;margin-bottom:6px}
+.wiz .top img{width:46px;height:46px}
+.wiz .passi{display:flex;gap:6px;margin:18px 0 22px}
+.wiz .passi i{flex:1;height:4px;border-radius:4px;background:var(--line2)}
+.wiz .passi i.on{background:linear-gradient(90deg,#22d3ee,#8b7bff)}
+.wiz h2{margin:0 0 6px;font-size:24px}.wiz p.sub{margin:0 0 20px;color:var(--tx3);line-height:1.5}
+.wiz .scelte{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.wiz .sc{background:var(--card2);border:1.5px solid var(--line2);border-radius:16px;padding:10px 10px 14px;text-align:center;cursor:pointer;transition:.15s}
+.wiz .sc:hover{border-color:var(--tx3)}
+.wiz .sc.on{border-color:#22d3ee;box-shadow:0 0 0 3px #22d3ee33;background:#22d3ee0d}
+.wiz .lingue{grid-template-columns:1fr 1fr;max-width:420px}
+.wiz .sc .sigla{display:block;font:800 30px/1 Inter,system-ui;letter-spacing:1px;color:#22d3ee;margin:14px 0 8px}
+.wiz .sc canvas{width:100%;height:190px;display:block}
+.wiz .sc b{display:block;margin-top:4px}.wiz .sc small{color:var(--tx3)}
+.wiz .riga{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.wiz input{width:100%;background:var(--card2);border:1px solid var(--line2);border-radius:11px;padding:12px 14px;color:var(--tx);font:inherit;font-size:17px}
+.wiz label{display:block;font-weight:600;margin:0 0 7px}
+.wiz .esito{margin-top:12px;min-height:22px;font-weight:600}
+.wiz .nav{display:flex;justify-content:space-between;align-items:center;margin-top:26px}
+.wiz .nav .primary{padding:11px 26px;font-size:16px}
+.wiz .nota{margin-top:10px;font-size:13px;color:var(--tx3);line-height:1.5}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">
+    <svg viewBox="0 0 32 32" fill="none"><circle cx="16" cy="16" r="13" stroke="url(#g)" stroke-width="2"/>
+      <circle cx="16" cy="16" r="6" stroke="url(#g)" stroke-width="2" stroke-dasharray="3 3"/>
+      <path d="M16 1v6M16 25v6M1 16h6M25 16h6" stroke="url(#g)" stroke-width="2" stroke-linecap="round"/>
+      <defs><linearGradient id="g" x1="0" y1="0" x2="32" y2="32"><stop stop-color="#4ea1ff"/><stop offset="1" stop-color="#ff4f8b"/></linearGradient></defs></svg>
+    Guida Monitor
+  </div>
+  <div class="chips">
+    <div class="chip"><span class="dot" id="dGuida"></span>Guida</div>
+    <div class="chip"><span class="dot" id="dCam"></span>Camera</div>
+    <div class="chip" id="chApp">—</div>
+  </div>
+  <div class="sp"></div>
+  <div class="clock num" id="clock">--:--:--</div>
+  <button class="btn flip" id="bFlip" title="Sospende gli avvisi durante il flip manuale e riprende da solo">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3"/><path d="M18 2v5h-5M6 22v-5h5"/></svg>
+    <span>Meridian Flip</span></button>
+  <button class="btn pausa" id="bPausa">
+    <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+    <span>Pausa</span></button>
+  <a class="btn agg" id="bAgg" target="_blank" rel="noopener" style="display:none"></a>
+  <button class="btn fine" id="bTermina" title="Crea il report della serata e chiude il programma">
+    <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+    <span>Termina sessione</span></button>
+  <button class="ibtn" id="bReport" title="Report della serata"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 17v-3M12 17v-6M16 17v-2"/></svg></button>
+  <button class="ibtn" id="bRosso" title="Modalità notte rossa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg></button>
+  <button class="ibtn" id="bSet" title="Impostazioni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+</header>
+
+<main>
+  <div class="col">
+    <section class="card">
+      <div class="hero">
+        <div class="gauge"><canvas id="cGauge" width="440" height="440"></canvas>
+          <div class="v"><div><div class="big num" id="vTot">—</div><div class="lab">RMS totale</div></div></div></div>
+        <div>
+          <div class="stato mute" id="stato"><span class="dot"></span><span id="statoT">In attesa</span></div>
+          <div class="sub" id="statoSub">Collegamento all'ASIAIR…</div>
+          <div class="axes">
+            <div class="ax"><div class="k"><i style="background:var(--ra)"></i>RA</div><div class="v num" id="vRa">—</div><div class="bar"><div id="bRa" style="background:var(--ra);width:0"></div></div></div>
+            <div class="ax"><div class="k"><i style="background:var(--dec)"></i>DEC</div><div class="v num" id="vDec">—</div><div class="bar"><div id="bDec" style="background:var(--dec);width:0"></div></div></div>
+            <div class="ax"><div class="k">Soglia avviso</div><div class="v num" id="vSoglia">—</div><div class="bar"><div id="bTot" style="background:var(--ok);width:0"></div></div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h3>Guida in diretta
+        <span class="r"><div class="seg" id="segT"><button data-m="2">2 min</button><button data-m="5" class="on">5 min</button><button data-m="15">15 min</button><button data-m="30">30 min</button></div></span></h3>
+      <div class="chartbox"><canvas id="cChart"></canvas></div>
+      <div class="legend">
+        <span><i style="background:var(--ra)"></i>RA</span><span><i style="background:var(--dec)"></i>DEC</span>
+        <span><i style="background:var(--ra);opacity:.45;height:8px;width:4px"></i>correzioni RA</span>
+        <span><i style="background:var(--dec);opacity:.45;height:8px;width:4px"></i>correzioni DEC</span>
+        <span><i style="background:var(--acc);height:10px;width:2px"></i>dither</span>
+        <span id="lgScala" style="margin-left:auto;color:var(--tx3)"></span>
+      </div>
+    </section>
+
+    <div class="row2">
+      <section class="card"><h3>Cronologia<span class="r" id="nEv"></span></h3><div class="events" id="events"></div></section>
+      <section class="card"><h3>ASIAIR e camera</h3>
+        <div class="cam">
+          <div class="mini"><span>Wi-Fi</span><b style="display:flex;align-items:center;gap:8px"><span class="wifi" id="wifi"><i style="height:5px"></i><i style="height:9px"></i><i style="height:13px"></i><i style="height:18px"></i></span><span id="vWifi" class="num">—</span></b></div>
+          <div class="mini"><span>Cooler</span><b class="num" id="vCooler">—</b></div>
+          <div class="mini"><span>Temp. computer ASIAIR</span><b class="num" id="vTair">—</b></div>
+          <div class="mini"><span>Sensore</span><b class="num" id="vFw">—</b></div>
+          <div class="mini"><span>Posa in corso · stack</span><b class="num" id="vN">—</b></div>
+          <div class="mini"><span>Luna</span><b id="vLuna">—</b></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div class="col">
+    <section class="card">
+      <h3><span id="mNome">Montatura</span><span class="r" id="mMoto"></span></h3>
+      <div class="mount">
+        <canvas id="cMount"></canvas>
+        <div class="kv">
+          <div><span>Lato</span><b id="mPier">—</b></div>
+          <div><span>Angolo orario</span><b class="num" id="mHa">—</b></div>
+          <div><span>Declinazione</span><b class="num" id="mDec">—</b></div>
+          <div><span>Altezza / Azimut</span><b class="num" id="mAltAz">—</b></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h3>Oggetto</h3>
+      <div class="search"><input id="qObj" placeholder="M33, Bolla, NGC 7000, IC 1396… o coordinate" autocomplete="off">
+        <button id="bCerca">Cerca</button><button id="bQui" title="Usa dove punta ora il telescopio">◎</button></div>
+      <div id="objBox"><div class="empty">Scrivi l'oggetto che stai fotografando: calcolo meridiano, flip e altezza.</div></div>
+    </section>
+
+    <section class="card">
+      <h3>Immagine<span class="r imgtabs"><div class="seg" id="segImg"><button data-t="rif" class="on">Riferimento</button></div></span></h3>
+      <div class="imgbox" id="imgBox"><img id="img" alt=""><div class="fov" id="fov" style="display:none"><span>Campo della camera</span></div>
+        <div class="vuoto" id="imgVuoto">In attesa della prima immagine dall'ASIAIR…</div></div>
+      <div class="imginfo num" id="imgInfo"></div>
+    </section>
+  </div>
+</main>
+
+<div class="wiz" id="wiz"><div class="box">
+  <div class="top"><img src="icona.png" alt=""><div><b style="font-size:20px">Guida Monitor</b><br><small style="color:var(--tx3)">Configurazione iniziale</small></div></div>
+  <div class="passi" id="wPassi"></div>
+  <div id="wCorpo"></div>
+  <div class="nav"><button class="ghost" id="wIndietro">Indietro</button><span id="wConta" style="color:var(--tx3)"></span>
+    <span style="display:flex;gap:10px"><button class="ghost" id="wSalta">Salta</button><button class="primary" id="wAvanti">Avanti</button></span></div>
+</div></div>
+<div class="modal" id="mTermina"><div class="box">
+  <h2>Terminare la sessione?</h2>
+  <p>Il monitoraggio si ferma, viene salvato il report della serata e si apre nel browser. Il programma poi si chiude.</p>
+  <div class="actions"><button class="ghost" id="bTermNo">Annulla</button><button class="primary" id="bTermSi" style="background:var(--err)">Termina</button></div>
+</div></div>
+<div class="drawer" id="drawer"><div class="panel">
+  <h2>Impostazioni</h2><div class="desc">Un solo valore decide quando vieni avvisato.</div>
+  <div class="field"><label>Lingua</label><select id="sLingua"><option value="it">Italiano</option><option value="en">English</option></select></div>
+  <div id="primo" style="display:none;margin:0 0 14px;padding:12px 14px;border-radius:12px;border:1px solid var(--warn);background:#ffb5471a;line-height:1.45">
+    <b>Primo avvio</b><br><span>Inserisci l'IP dell'ASIAIR e la tua latitudine e longitudine (in Avanzate), poi Salva.</span></div>
+  <div class="field"><label>Avvisami sopra <em class="num" id="sSogliaV">1,00"</em></label>
+    <input type="range" id="sSoglia" min="0.4" max="2" step="0.05"><small>RMS totale sugli ultimi 50 frame di guida, come nell'app ASIAIR.</small></div>
+  <div class="toggle"><div><b>Voce</b><br><small style="color:var(--tx3)">Avvisi parlati e segnali acustici</small></div><button class="sw" id="sVoce"></button></div>
+  <div class="field"><label>Volume <em class="num" id="sVolV"></em></label><input type="range" id="sVol" min="10" max="100" step="5"></div>
+  <button class="ghost" id="bProva">▶ Prova la voce</button>
+  <div class="sez">Avviso condensa</div>
+  <div class="toggle"><div><b>Controlla la condensa</b><br><small style="color:var(--tx3)">Avvisa se la stella guida perde luminosità</small></div><button class="sw" id="sCond"></button></div>
+  <div class="two">
+    <div class="field"><label>Avvisa sotto (%)</label><input type="number" id="sCondP" min="30" max="95" step="5"><small>della luminosità iniziale</small></div>
+    <div class="field"><label>Controllo ogni (min)</label><input type="number" id="sCondM" min="5" max="60" step="5"><small>serve 2 volte di fila</small></div>
+  </div>
+  <div class="sez">Camera e focale</div>
+  <div id="setCam"></div>
+  <div class="sez">Disegno 3D</div>
+  <div class="two">
+    <div class="field"><label>Montatura</label><select id="sMont">
+      <option value="skywatcher">Sky-Watcher (HEQ5, EQ6, EQ8)</option>
+      <option value="celestron">Celestron (AVX, CGEM, CGX)</option>
+      <option value="zwo">ZWO (AM3, AM5)</option></select></div>
+    <div class="field"><label>Tubo</label><select id="sTubo">
+      <option value="rifrattore">Rifrattore (80–130 mm)</option>
+      <option value="piccolo">Rifrattore piccolo (50–60 mm)</option>
+      <option value="newton">Newton</option>
+      <option value="sct">Schmidt-Cassegrain</option>
+      <option value="rc">Ritchey-Chrétien</option></select></div>
+  </div>
+  <button class="ghost" id="bWiz" style="margin:14px 0 4px">Rifai la configurazione guidata</button>
+  <details><summary>Avanzate</summary>
+    <div class="two">
+      <div class="field"><label>Conferma (s)</label><input type="number" id="sConf" min="0" max="300"><small>Tempo sopra soglia prima dell'avviso</small></div>
+      <div class="field"><label>Ripeti (s)</label><input type="number" id="sRip" min="10" max="600"></div>
+      <div class="field"><label>Flip dopo meridiano (min)</label><input type="number" id="sFlip" min="0" max="60"></div>
+      <div class="field"><label>Avviso flip (min prima)</label><input type="number" id="sAvFlip" min="0" max="60"></div>
+      <div class="field"><label>Altezza minima (°)</label><input type="number" id="sAlt" min="0" max="80"></div>
+      <div class="field"><label>Guida ferma: avviso (min)</label><input type="number" id="sFerma" min="1" max="60"></div>
+      <div class="field"><label>Stella persa: avviso dopo (s)</label><input type="number" id="sLost" min="5" max="600"></div>
+      <div class="field"><label>Latitudine</label><input type="number" id="sLat" step="0.01"></div>
+      <div class="field"><label>Longitudine</label><input type="number" id="sLon" step="0.01"></div>
+    </div>
+    <div class="field"><label>IP dell'ASIAIR</label><input type="text" id="sIp"><small>Cambia IP: riavvia il programma.</small></div>
+  </details>
+  <div class="actions"><button class="primary" id="bSalva">Salva</button><button class="ghost" id="bChiudi">Chiudi</button>
+    <span class="sp"></span><button class="ghost" id="bEsci" style="color:var(--err)">Esci dal programma</button></div>
+  <div id="vVer" style="margin-top:14px;font-size:12px;color:var(--tx3);text-align:center"></div>
+</div></div>
+<div class="toast" id="toast"></div>
+<div class="lightbox" id="lb"><img id="lbImg" alt=""></div>
+<div class="offline" id="offline"><div>Programma chiuso o non raggiungibile<br><small style="color:var(--tx3)">Riavvia Guida Monitor</small></div></div>
+
+<script src="mount3d.js"></script>
+<script src="lingua.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const fmt = (v, d = 2) => v == null || isNaN(v) ? '—' : LANG === 'en' ? v.toFixed(d) : v.toFixed(d).replace('.', ',');
+const hm = t => t ? new Date(t * 1000).toLocaleTimeString(LOCALE(), {hour: '2-digit', minute: '2-digit'}) : '—';
+const hms = t => new Date(t * 1000).toLocaleTimeString(LOCALE());
+const dur = s => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return h ? `${h}h ${String(m).padStart(2, '0')}m` : m ? `${m}m ${String(x).padStart(2, '0')}s` : `${x}s`; };
+let S = null, frames = [], evId = 0, fId = 0, finestra = 5, eventi = [], tOff = 0;
+
+function toast(t) { const e = $('toast'); e.textContent = T(t); e.classList.add('show'); clearTimeout(e._t); e._t = setTimeout(() => e.classList.remove('show'), 2600); }
+async function post(c, dati) { await fetch('/api/' + c, {method: 'POST', body: JSON.stringify({dati})}); poll(); }
+function fitCanvas(c) { const r = c.getBoundingClientRect(), d = devicePixelRatio || 1;
+  if (c.width !== Math.round(r.width * d) || c.height !== Math.round(r.height * d)) { c.width = Math.round(r.width * d); c.height = Math.round(r.height * d); }
+  const x = c.getContext('2d'); x.setTransform(d, 0, 0, d, 0, 0); return [x, r.width, r.height]; }
+
+// ---------------------------------------------------------------- polling
+let riapri = false;   // letto una volta sola al caricamento, cosi' il polling non lo consuma prima del reload
+try { riapri = sessionStorage.getItem('wizRiapri') === '1'; sessionStorage.removeItem('wizRiapri'); } catch (x) {}
+async function poll() {
+  try {
+    const r = await fetch(`/api/stato?f=${fId}&e=${evId}`); S = await r.json(); $('offline').style.display = 'none';
+  } catch (e) { $('offline').style.display = 'grid'; return; }
+  const lg = S.cfg.lingua === 'en' ? 'en' : 'it'; if (lg !== LANG) { if (LANG === 'en' && lg === 'it') { location.reload(); return; } LANG = lg; traduciDom(); }
+  tOff = S.t - Date.now() / 1000;
+  for (const f of S.frame) if (f.i >= fId) frames.push(f);
+  if (S.frame.length) fId = S.frame[S.frame.length - 1].i + 1;
+  if (S.n < fId - 5) { frames = []; fId = 0; }
+  const lim = S.t - 1900; while (frames.length && frames[0].t < lim) frames.shift();
+  for (const e of S.eventi) { eventi.push(e); evId = Math.max(evId, e.id); }
+  if (eventi.length > 200) eventi = eventi.slice(-200);
+  render();
+  // riapri: cambio lingua dalla configurazione guidata
+  if (!primoAperto && (riapri || (!S.cfg.wizard_fatto && daConfigurare(S.cfg)))) { primoAperto = true; wizApri(); }   // primo avvio
+}
+setInterval(poll, 1000); poll();
+setInterval(() => { $('clock').textContent = new Date(Date.now()).toLocaleTimeString(LOCALE()); }, 250);
+
+// ---------------------------------------------------------------- stato principale
+const NOMI = {guida: ['In guida', ''], assest: ['Assestamento', 'warn'], pausa: ['In pausa', 'warn'], flip: ['Meridian flip', 'flip'],
+  af: ['Autofocus', 'af'], lost: ['Stella guida persa', 'err'], calib: ['Calibrazione', 'mute'], ferma: ['Guida ferma', 'mute'],
+  scollegato: ['Non collegato', 'err']};
+const APP = {Guiding: 'Guida attiva', Stopped: 'Guida ferma', Calibrating: 'Calibrazione', LostLock: 'Stella persa',
+  Looping: 'Solo esposizioni', Paused: 'In pausa', Selected: 'Stella selezionata', '?': '—'};
+
+function render() {
+  const ag = S && S.aggiornamento, ba = $('bAgg');
+  if (ag && ag.url) { ba.style.display = ''; ba.href = ag.url; ba.textContent = L('Nuova versione ', 'New version ') + ag.versione; ba.title = T('Apri la pagina di download su GitHub'); } else ba.style.display = 'none';
+  if (!S) return;
+  $('dGuida').className = 'dot ' + (S.conn.guida ? 'on' : 'off');
+  $('dCam').className = 'dot ' + (S.conn.camera ? 'on' : 'off');
+  $('chApp').textContent = T(APP[S.app_state] || S.app_state);
+  const m = S.monitor, r = S.rms, sog = S.soglia;
+  let [nome, cls] = NOMI[m] || [m, 'mute'];
+  if (m === 'guida' && S.livello) { nome = 'Sopra soglia'; cls = 'err'; }
+  else if (m === 'guida' && r && S.sopra_da) { nome = 'Sopra soglia, verifico…'; cls = 'warn'; }
+  $('stato').className = 'stato ' + cls; $('statoT').textContent = T(nome);
+  let sub = '';
+  if (m === 'guida') sub = r ? L(`Ultimi ${r.n} frame · ${S.sopra_da ? 'sopra soglia da ' + dur(S.t - S.sopra_da) : 'tutto regolare'}`,
+      `Last ${r.n} frames · ${S.sopra_da ? 'above threshold for ' + dur(S.t - S.sopra_da) : 'all good'}`) : 'Raccolgo i primi frame…';
+  if (m === 'assest') sub = L(`Avvisi sospesi ancora ${dur(S.assest_fino - S.t)} dopo la ripartenza`, `Alerts paused for another ${dur(S.assest_fino - S.t)} after the restart`);
+  if (m === 'pausa') sub = 'Monitoraggio fermo: premi Riprendi quando hai sistemato';
+  if (m === 'flip') sub = !S.flip.lato_cambiato ? L(`Esegui il flip: aspetto che la montatura cambi lato (${dur(S.t - S.flip.inizio)})`, `Do the flip: waiting for the mount to change side (${dur(S.t - S.flip.inizio)})`)
+       : S.flip.guida_da ? `Lato cambiato · guida ripartita, controllo la stabilità…` : 'Lato cambiato · aspetto che la guida riparta';
+  if (m === 'af') { const c = S.camera || {}; sub = L(`Messa a fuoco automatica da ${dur(S.t - S.af_da)}`, `Autofocus running for ${dur(S.t - S.af_da)}`) + (c.af_punti ? L(` · punto ${c.af_punti} · HFR migliore ${fmt(c.af_hfr, 2)}`, ` · point ${c.af_punti} · best HFR ${fmt(c.af_hfr, 2)}`) : ''); }
+  if (m === 'lost') sub = 'Controlla nuvole, rugiada o ostacoli';
+  if (m === 'ferma') sub = S.ferma_da ? L(`Nessun frame da ${dur(S.t - S.ferma_da)} (autofocus, goto o flip?) · avviso dopo ${S.cfg.ferma_avviso_min} min`,
+      `No frames for ${dur(S.t - S.ferma_da)} (autofocus, goto or flip?) · alert after ${S.cfg.ferma_avviso_min} min`) : '';
+  if (m === 'calib') sub = 'La guida si sta calibrando';
+  if (m === 'scollegato') sub = S.cfg.ip ? L(`Provo a collegarmi a ${S.cfg.ip}…`, `Trying to connect to ${S.cfg.ip}…`) : L("Imposta l'IP dell'ASIAIR nelle impostazioni", 'Set the ASIAIR IP address in the settings');
+  $('statoSub').textContent = T(sub);
+  $('bPausa').classList.toggle('attivo', m === 'pausa'); $('bPausa').querySelector('span').textContent = T(m === 'pausa' ? 'Riprendi' : 'Pausa');
+  $('bFlip').classList.toggle('attivo', m === 'flip'); $('bFlip').querySelector('span').textContent = T(m === 'flip' ? 'Flip in corso…' : 'Meridian Flip');
+
+  $('vTot').textContent = r ? fmt(r.tot) + '"' : '—';
+  $('vRa').innerHTML = r ? fmt(r.ra) + '<small>"</small>' : '—';
+  $('vDec').innerHTML = r ? fmt(r.dec) + '<small>"</small>' : '—';
+  $('vSoglia').innerHTML = fmt(sog) + '<small>"</small>';
+  const pct = v => Math.min(100, v / (sog * 1.5) * 100) + '%';
+  if (r) { $('bRa').style.width = pct(r.ra); $('bDec').style.width = pct(r.dec); $('bTot').style.width = pct(r.tot);
+    $('bTot').style.background = r.tot > sog ? css('--err') : r.tot > sog * .8 ? css('--warn') : css('--ok'); }
+  drawGauge(); drawChart(); drawMount(); renderObj(); renderEvents(); renderCam();
+}
+
+function colTot(v) { if (v == null) return css('--tx3'); const s = S.soglia; return v > s ? css('--err') : v > s * .8 ? css('--warn') : css('--ok'); }
+function drawGauge() {
+  const [x, w, h] = fitCanvas($('cGauge')); x.clearRect(0, 0, w, h);
+  const cx = w / 2, cy = h / 2, R = w / 2 - 14, a0 = Math.PI * .75, span = Math.PI * 1.5, max = S.soglia * 2;
+  x.lineCap = 'round'; x.lineWidth = 12; x.strokeStyle = css('--line'); x.beginPath(); x.arc(cx, cy, R, a0, a0 + span); x.stroke();
+  // fasce
+  const seg = (a, b, c) => { x.strokeStyle = c; x.globalAlpha = .18; x.beginPath(); x.arc(cx, cy, R, a0 + span * a, a0 + span * b); x.stroke(); x.globalAlpha = 1; };
+  seg(0, .4, css('--ok')); seg(.4, .5, css('--warn')); seg(.5, 1, css('--err'));
+  const r = S.rms; if (r) {
+    const f = Math.min(1, r.tot / max), c = colTot(r.tot);
+    const g = x.createLinearGradient(0, h, w, 0); g.addColorStop(0, css('--ra')); g.addColorStop(1, c);
+    x.strokeStyle = g; x.shadowColor = c; x.shadowBlur = 18; x.beginPath(); x.arc(cx, cy, R, a0, a0 + span * f); x.stroke(); x.shadowBlur = 0;
+  }
+  // tacca soglia
+  const as = a0 + span * .5; x.strokeStyle = css('--tx'); x.lineWidth = 3;
+  x.beginPath(); x.moveTo(cx + Math.cos(as) * (R - 12), cy + Math.sin(as) * (R - 12)); x.lineTo(cx + Math.cos(as) * (R + 10), cy + Math.sin(as) * (R + 10)); x.stroke();
+  $('vTot').style.color = colTot(r && r.tot);
+}
+
+// ---------------------------------------------------------------- grafico guida
+document.querySelectorAll('#segT button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#segT button').forEach(x => x.classList.remove('on')); b.classList.add('on'); finestra = +b.dataset.m; drawChart(); });
+function drawChart() {
+  const [x, w, h] = fitCanvas($('cChart')); x.clearRect(0, 0, w, h);
+  const now = S.t, t0 = now - finestra * 60, fr = frames.filter(f => f.t >= t0);
+  let lim = 2; for (const f of fr) lim = Math.max(lim, Math.abs(f.ra), Math.abs(f.dec)); lim = lim <= 2 ? 2 : lim <= 4 ? 4 : Math.ceil(lim / 2) * 2;
+  $('lgScala').textContent = tr('scala') + ` ±${lim}"`;
+  const L = 38, Rm = 8, T = 10, B = 24, pw = w - L - Rm, ph = h - T - B;
+  const X = t => L + (t - t0) / (finestra * 60) * pw, Y = v => T + ph / 2 - v / lim * ph / 2;
+  // soglia (banda)
+  x.fillStyle = css('--ok'); x.globalAlpha = .045; x.fillRect(L, Y(S.soglia), pw, Y(-S.soglia) - Y(S.soglia)); x.globalAlpha = 1;
+  x.font = '11px Segoe UI'; x.fillStyle = css('--tx3'); x.textAlign = 'right';
+  for (let v = -lim; v <= lim; v += lim / 2) { x.strokeStyle = v === 0 ? css('--line2') : css('--line'); x.setLineDash(v === 0 ? [] : [3, 5]);
+    x.beginPath(); x.moveTo(L, Y(v)); x.lineTo(w - Rm, Y(v)); x.stroke(); x.fillText((v > 0 ? '+' : '') + v + '"', L - 6, Y(v) + 4); }
+  x.setLineDash([]); x.textAlign = 'center';
+  const passo = finestra <= 2 ? 30 : finestra <= 5 ? 60 : finestra <= 15 ? 180 : 300;
+  for (let t = Math.ceil(t0 / passo) * passo; t < now; t += passo) x.fillText(hm(t - tOff + tOff), X(t), h - 6);
+  // correzioni
+  const bw = Math.max(1.5, pw / (finestra * 30) * .45);
+  for (const f of fr) {
+    if (f.ram) { const v = Math.min(f.ram / 1000 * lim, lim) * (f.rad === 'W' ? 1 : -1); x.fillStyle = css('--ra'); x.globalAlpha = .35; x.fillRect(X(f.t) - bw, Y(0), bw, Y(v) - Y(0)); }
+    if (f.decm) { const v = Math.min(f.decm / 1000 * lim, lim) * (f.decd === 'N' ? 1 : -1); x.fillStyle = css('--dec'); x.globalAlpha = .35; x.fillRect(X(f.t), Y(0), bw, Y(v) - Y(0)); }
+    if (f.dither) { x.globalAlpha = .8; x.fillStyle = css('--acc'); x.fillRect(X(f.t) - 1, T, 2, ph); }
+  }
+  x.globalAlpha = 1;
+  const line = (k, c) => { x.strokeStyle = c; x.lineWidth = 1.8; x.lineJoin = 'round'; x.shadowColor = c; x.shadowBlur = 6; x.beginPath(); let p = null;
+    for (const f of fr) { if (p && f.t - p.t > 12) { x.stroke(); x.beginPath(); p = null; }
+      p ? x.lineTo(X(f.t), Y(f[k])) : x.moveTo(X(f.t), Y(f[k])); p = f; } x.stroke(); x.shadowBlur = 0; };
+  line('ra', css('--ra')); line('dec', css('--dec'));
+  if (!fr.length) { x.fillStyle = css('--tx3'); x.font = '14px Segoe UI'; x.fillText(tr('Nessun frame di guida in questo intervallo'), L + pw / 2, T + ph / 2 - 10); }
+}
+
+// ---------------------------------------------------------------- montatura 3D
+const view = {yaw: -0.65, pitch: 0.32, drag: null};
+$('cMount').addEventListener('pointerdown', e => { view.drag = [e.clientX, e.clientY, view.yaw, view.pitch]; e.target.setPointerCapture(e.pointerId); });
+$('cMount').addEventListener('pointermove', e => { if (!view.drag) return; const [x0, y0, a, b] = view.drag;
+  view.yaw = a + (e.clientX - x0) * .008; view.pitch = Math.max(-.2, Math.min(1.2, b + (e.clientY - y0) * .006)); drawMount(); });
+$('cMount').addEventListener('pointerup', () => view.drag = null);
+const V = {add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+  mul: (a, s) => [a[0] * s, a[1] * s, a[2] * s], dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+  cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+  norm: a => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }};
+let mountAnim = null, ultimaFirmaMount = '';
+function drawMount() {
+  if (!S) return;
+  const [x, w, h] = fitCanvas($('cMount'));
+  const M = S.mount, lat = S.cfg.lat * Math.PI / 180;
+  // direzione del tubo (x=est, y=nord, z=alto)
+  let alt = M.alt, az = M.az;
+  if (alt == null && S.oggetto) { alt = S.oggetto.alt; az = S.oggetto.az; }
+  if (alt == null) { alt = 45; az = 180; }
+  const tgt = [alt, az];
+  if (!mountAnim) mountAnim = tgt.slice();
+  mountAnim[0] += (tgt[0] - mountAnim[0]) * .25;
+  let dz = ((tgt[1] - mountAnim[1] + 540) % 360) - 180; mountAnim[1] = (mountAnim[1] + dz * .25 + 360) % 360;
+  const f = frames[frames.length - 1];
+  const freccia = f && S.t - f.t < 3 && (f.ram || f.decm) ?
+    [f.ram ? (f.rad === 'W' ? '← W ' : 'E → ') + f.ram + 'ms' : '', f.decm ? (f.decd === 'N' ? '↑ N ' : '↓ S ') + f.decm + 'ms' : ''].filter(Boolean).join('   ') : '';
+  const firma = [S.cfg.montatura, S.cfg.tubo, mountAnim[0].toFixed(2), mountAnim[1].toFixed(2), M.pier, view.yaw.toFixed(3), view.pitch.toFixed(3), freccia, w, h,
+    document.documentElement.classList.contains('rosso')].join();
+  if (firma !== ultimaFirmaMount) { ultimaFirmaMount = firma; x.clearRect(0, 0, w, h);
+  Montatura3D.disegna(x, w, h, {alt: mountAnim[0], az: mountAnim[1], pier: M.pier || 'West', lat: S.cfg.lat, view, montatura: S.cfg.montatura, tubo: S.cfg.tubo,
+    rosso: document.documentElement.classList.contains('rosso'), freccia, ovest: L('O', 'W'),
+    colori: {linea: css('--line2'), testo: css('--tx3'), acc: css('--acc'), nord: css('--dec'), testoForte: css('--tx')}}); }
+  // pannello info
+  { const n = {skywatcher: 'Sky-Watcher', celestron: 'Celestron', zwo: 'ZWO AM3 / AM5'}[S.cfg.montatura] || ''; $('mNome').textContent = L('Montatura ' + n, n + ' mount'); }
+  $('mPier').textContent = M.pier ? T(M.pier === 'West' ? 'Ovest (tubo a ovest)' : 'Est (tubo a est)') : '—';
+  $('mHa').textContent = M.ha == null ? '—' : (M.ha < 0 ? '−' : '+') + dur(Math.abs(M.ha) / 15 * 3600).replace(/ \d+s$/, '') + (M.ha < 0 ? L(' (est)', ' (east)') : L(' (ovest)', ' (west)'));
+  $('mDec').textContent = M.dec == null ? '—' : (M.dec >= 0 ? '+' : '') + fmt(M.dec, 1) + '°';
+  $('mAltAz').textContent = M.alt == null ? '—' : `${fmt(M.alt, 1)}° / ${fmt(M.az, 1)}°`;
+  $('mMoto').textContent = T(M.moto === 'puntamento' ? '● Puntamento in corso' : M.moto === 'inseguimento' ? '● Inseguimento siderale' : '');
+  $('mMoto').style.color = M.moto === 'puntamento' ? css('--warn') : css('--ok');
+}
+setInterval(() => { if (S && mountAnim && Math.abs(mountAnim[0] - (S.mount.alt ?? mountAnim[0])) > .05) drawMount(); }, 60);
+
+// ---------------------------------------------------------------- oggetto
+async function cerca(q) {
+  if (!q) return; $('bCerca').textContent = '…';
+  try { const r = await (await fetch('/api/cerca?q=' + encodeURIComponent(q))).json();
+    if (r.errore) toast(r.errore); else { await post('oggetto', r.oggetto); toast(L('Oggetto: ', 'Target: ') + r.oggetto.nome); $('qObj').value = ''; } }
+  finally { $('bCerca').textContent = T('Cerca'); }
+}
+$('bCerca').onclick = () => cerca($('qObj').value);
+$('qObj').onkeydown = e => { if (e.key === 'Enter') cerca($('qObj').value); };
+$('bQui').onclick = () => { const M = S && S.mount; if (!M || M.ra == null) return toast('Posizione del telescopio non disponibile');
+  post('oggetto', {nome: T('Posizione attuale'), id: 'telescopio', ra: M.ra, dec: M.dec, tipo: ''}); };
+function radec(ra, dec) { const h = ra / 15, H = Math.floor(h), m = Math.floor((h - H) * 60), s = Math.round(((h - H) * 60 - m) * 60);
+  const sg = dec < 0 ? '−' : '+', D = Math.abs(dec), d1 = Math.floor(D), d2 = Math.round((D - d1) * 60);
+  return `${H}h ${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s · ${sg}${d1}° ${String(d2).padStart(2, '0')}′`; }
+function renderObj() {
+  const o = S.oggetto, box = $('objBox');
+  if (!o) { if (!box.querySelector('.empty')) box.innerHTML = '<div class="empty">' + T("Scrivi l'oggetto che stai fotografando: calcolo meridiano, flip e altezza.") + '</div>'; return; }
+  const flipT = o.flip, rest = flipT ? flipT - S.t : null;
+  let cd;
+  if (S.monitor === 'flip') cd = `<div class="countdown"><div class="t">Flip</div><div class="d">${T('in corso: avvisi sospesi fino alla ripartenza della guida')}</div></div>`;
+  else if (rest != null && rest > 0) cd = `<div class="countdown"><div class="t num">${dur(rest)}</div><div class="d">${L('al meridian flip<br>alle', 'to meridian flip<br>at')} <b>${hm(flipT)}</b> · ${L('meridiano', 'meridian')} ${hm(o.transito)}</div></div>`;
+  else if (rest != null) cd = `<div class="countdown" style="border-color:#ffb54755;background:linear-gradient(90deg,#ffb54722,transparent)"><div class="t" style="color:var(--warn)">Ora!</div><div class="d">${L(`Il flip era previsto alle ${hm(flipT)} · premi <b>Meridian Flip</b> quando lo fai`, `The flip was due at ${hm(flipT)} · press <b>Meridian Flip</b> when you do it`)}</div></div>`;
+  else cd = `<div class="countdown" style="border-color:var(--line2);background:none"><div class="t" style="color:var(--ok);font-size:20px">Flip fatto o non necessario</div><div class="d">${L('Meridiano passato alle', 'Meridian passed at')} ${hm(o.transito_passato)}</div></div>`;
+  box.innerHTML = `<div class="objname">${o.nome}</div><div class="objsub num">${o.id && o.id !== o.nome ? T(o.id) + ' · ' : ''}${radec(o.ra, o.dec)}${o.tipo ? ' · ' + o.tipo : ''}</div>
+    ${cd}
+    <div class="grid3">
+      <div class="mini"><span>Altezza ora</span><b class="num">${fmt(o.alt, 1)}°</b></div>
+      <div class="mini"><span>Al meridiano</span><b class="num">${fmt(o.alt_transito, 1)}°</b></div>
+      <div class="mini"><span>${L(`Sotto ${S.cfg.alt_min}° alle`, `Below ${S.cfg.alt_min}° at`)}</span><b class="num">${o.sotto_min_alle ? hm(o.sotto_min_alle) : o.alt > S.cfg.alt_min ? T('mai') : '—'}</b></div>
+    </div><div class="altbox"><canvas id="cAlt"></canvas></div>`;
+  drawAlt();
+  if (imgTipo === 'rif') mostraImg();
+}
+function drawAlt() {
+  const c = $('cAlt'); if (!c || !S.notte) return; const [x, w, h] = fitCanvas(c); x.clearRect(0, 0, w, h);
+  const pts = S.notte.curve, t0 = pts[0][0], t1 = pts[pts.length - 1][0], L = 26, B = 18, T = 6;
+  const X = t => L + (t - t0) / (t1 - t0) * (w - L - 4), Y = a => T + (1 - Math.max(0, a) / 90) * (h - T - B);
+  // cielo: crepuscolo
+  for (let i = 0; i < pts.length - 1; i++) { const s = pts[i][1];
+    x.fillStyle = s > -0.8 ? '#4ea1ff14' : s > -18 ? '#4ea1ff0a' : '#00000000'; x.fillRect(X(pts[i][0]), T, X(pts[i + 1][0]) - X(pts[i][0]) + .5, h - T - B); }
+  x.strokeStyle = css('--line'); x.fillStyle = css('--tx3'); x.font = '10px Segoe UI'; x.textAlign = 'right';
+  for (const a of [30, 60]) { x.setLineDash([2, 4]); x.beginPath(); x.moveTo(L, Y(a)); x.lineTo(w, Y(a)); x.stroke(); x.fillText(a + '°', L - 4, Y(a) + 3); }
+  x.setLineDash([]); x.textAlign = 'center';
+  for (let t = Math.ceil(t0 / 7200) * 7200; t < t1; t += 7200) x.fillText(hm(t), X(t), h - 4);
+  // altezza minima
+  x.fillStyle = css('--err'); x.globalAlpha = .06; x.fillRect(L, Y(S.cfg.alt_min), w - L, h - B - Y(S.cfg.alt_min)); x.globalAlpha = 1;
+  // luna
+  x.strokeStyle = '#c9c9a0'; x.globalAlpha = .45; x.lineWidth = 1.2; x.setLineDash([3, 3]); x.beginPath(); let st = false;
+  for (const p of pts) { if (p[2] > 0) { st ? x.lineTo(X(p[0]), Y(p[2])) : x.moveTo(X(p[0]), Y(p[2])); st = true; } else st = false; } x.stroke(); x.setLineDash([]); x.globalAlpha = 1;
+  // oggetto
+  const g = x.createLinearGradient(0, T, 0, h - B); g.addColorStop(0, css('--acc') + '55'); g.addColorStop(1, css('--acc') + '00');
+  x.beginPath(); x.moveTo(X(t0), Y(0)); for (const p of pts) x.lineTo(X(p[0]), Y(p[3] ?? 0)); x.lineTo(X(t1), Y(0)); x.closePath(); x.fillStyle = g; x.fill();
+  x.strokeStyle = css('--acc'); x.lineWidth = 2; x.beginPath(); pts.forEach((p, i) => i ? x.lineTo(X(p[0]), Y(p[3] ?? 0)) : x.moveTo(X(p[0]), Y(p[3] ?? 0))); x.stroke();
+  // flip e adesso
+  const o = S.oggetto, fl = o.flip || (o.transito_passato && o.transito_passato + S.cfg.flip_min * 60);
+  if (fl && fl > t0 && fl < t1) { x.strokeStyle = css('--flip'); x.lineWidth = 1.5; x.beginPath(); x.moveTo(X(fl), T); x.lineTo(X(fl), h - B); x.stroke();
+    x.fillStyle = css('--flip'); x.font = '600 10px Segoe UI'; x.fillText('flip', X(fl), T + 9); }
+  if (S.t > t0 && S.t < t1) { x.fillStyle = css('--tx'); x.beginPath(); x.arc(X(S.t), Y(o.alt), 4.5, 0, 7); x.fill();
+    x.strokeStyle = css('--tx2'); x.setLineDash([2, 3]); x.beginPath(); x.moveTo(X(S.t), T); x.lineTo(X(S.t), h - B); x.stroke(); x.setLineDash([]); }
+}
+
+// ---------------------------------------------------------------- cronologia e camera
+const COLEV = {info: '--tx3', ok: '--ok', warn: '--warn', err: '--err', flip: '--flip', af: '--af', dither: '--acc', calib: '--tx2', state: '--tx2', pausa: '--warn'};
+let evRender = 0;
+function renderEvents() {
+  if (evRender === eventi.length) return; evRender = eventi.length;
+  $('events').innerHTML = eventi.slice().reverse().filter(e => e.tipo !== 'dither' || true).slice(0, 120).map(e =>
+    `<div class="ev"><span class="h num">${hms(e.t)}</span><span class="b" style="background:var(${COLEV[e.tipo] || '--tx3'})"></span><span>${e.testo}</span></div>`).join('');
+  $('nEv').textContent = eventi.length + L(' eventi', ' events');
+}
+function renderCam() {
+  const c = S.camera || {}; const w = c.wifi;
+  const lv = w == null ? 0 : w > -60 ? 4 : w > -70 ? 3 : w > -80 ? 2 : 1;
+  document.querySelectorAll('#wifi i').forEach((e, i) => e.classList.toggle('on', i < lv));
+  document.querySelectorAll('#wifi i').forEach(e => e.style.background = lv === 1 ? 'var(--warn)' : '');
+  document.querySelectorAll('#wifi i:not(.on)').forEach(e => e.style.background = '');
+  $('vWifi').textContent = w == null ? '—' : w + ' dBm';
+  $('vCooler').textContent = c.cooler == null ? '—' : c.cooler + '%';
+  $('vTair').textContent = c.temp_air == null ? '—' : fmt(c.temp_air, 1) + ' °C';
+  $('vFw').textContent = c.temp_sensore != null ? fmt(c.temp_sensore, 1) + ' °C' : '—';
+  const mm = x => `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, '0')}`;
+  const posa = c.posa_inizio ? mm(Math.min(c.posa_s, Date.now() / 1000 - c.posa_inizio)) + ' / ' + mm(c.posa_s) : '—';
+  $('vN').textContent = posa + (c.stack_n != null ? ` · ${c.stack_n}` : '');
+  const L = S.luna; $('vLuna').textContent = L ? `${Math.round(L.illum * 100)}% ${L.crescente ? '↗' : '↘'} · ${L.alt > 0 ? fmt(L.alt, 0) + '°' : T('tramontata')}` : '—';
+}
+
+// ---------------------------------------------------------------- pulsanti e impostazioni
+$('bPausa').onclick = () => post('pausa');
+$('bFlip').onclick = () => post('flip');
+$('bRosso').onclick = () => { document.documentElement.classList.toggle('rosso');
+  try { localStorage.rosso = document.documentElement.classList.contains('rosso') ? '1' : ''; } catch (e) {} render(); };
+try { if (localStorage.rosso) document.documentElement.classList.add('rosso'); } catch (e) {}
+const CAMPI = {sCondP: 'condensa_soglia', sCondM: 'condensa_min', sConf: 'conferma_s', sRip: 'ripeti_s', sFlip: 'flip_min', sAvFlip: 'avviso_flip_min', sAlt: 'alt_min', sFerma: 'ferma_avviso_min', sLost: 'lost_conferma_s', sLat: 'lat', sLon: 'lon', sIp: 'ip'};
+let voce = true, cond = true;
+const daConfigurare = c => !c.ip || (!+c.lat && !+c.lon);
+let primoAperto = false;
+$('bSet').onclick = () => { const c = S.cfg; $('primo').style.display = daConfigurare(c) ? 'block' : 'none'; if (daConfigurare(c)) document.querySelector('#drawer details').open = true; $('sSoglia').value = c.soglia; $('sVol').value = c.volume; $('vVer').textContent = 'Guida Monitor ' + (S.versione || '');
+  $('sLingua').value = c.lingua === 'en' ? 'en' : 'it'; setCamD = camVuota(c); pannelloCam($('setCam'), setCamD); voce = c.voce; cond = c.condensa_on !== false; $('sMont').value = c.montatura || 'skywatcher'; $('sTubo').value = c.tubo || 'rifrattore';
+  for (const [id, k] of Object.entries(CAMPI)) $(id).value = c[k]; aggSet(); $('drawer').classList.add('open'); };
+const aggSet = () => { $('sSogliaV').textContent = fmt(+$('sSoglia').value) + '"'; $('sVolV').textContent = $('sVol').value + '%'; $('sVoce').classList.toggle('on', voce); $('sCond').classList.toggle('on', cond); };
+$('sSoglia').oninput = aggSet; $('sVol').oninput = aggSet; $('sVoce').onclick = () => { voce = !voce; aggSet(); }; $('sCond').onclick = () => { cond = !cond; aggSet(); };
+$('bChiudi').onclick = () => $('drawer').classList.remove('open');
+$('drawer').onclick = e => { if (e.target.id === 'drawer') $('drawer').classList.remove('open'); };
+$('bSalva').onclick = async () => { const d = {soglia: +$('sSoglia').value, volume: +$('sVol').value, voce, condensa_on: cond, montatura: $('sMont').value, tubo: $('sTubo').value, lingua: $('sLingua').value, ...(setCamD || {})};
+  for (const [id, k] of Object.entries(CAMPI)) d[k] = id === 'sIp' ? $(id).value.trim() : +$(id).value;
+  const cambia = d.lingua !== (S.cfg.lingua || 'it'); await post('impostazioni', d); $('drawer').classList.remove('open'); toast('Impostazioni salvate');
+  if (cambia) location.reload(); };
+$('bProva').onclick = () => post('prova_voce');
+$('bReport').onclick = async () => { toast('Creo il report…');
+  const r = await (await fetch('/api/report')).json();
+  if (r.ok) { window.open(r.url, '_blank'); toast(L('Report salvato in ', 'Report saved in ') + r.file); } else toast(L('Errore: ', 'Error: ') + r.errore); };
+$('bTermina').onclick = () => $('mTermina').classList.add('open');
+$('bTermNo').onclick = () => $('mTermina').classList.remove('open');
+$('mTermina').onclick = e => { if (e.target.id === 'mTermina') $('mTermina').classList.remove('open'); };
+$('bTermSi').onclick = async () => { $('bTermSi').disabled = true; $('bTermSi').textContent = 'Creo il report…';
+  try { await fetch('/api/termina', {method: 'POST', body: '{}'}); } catch (e) {}
+  document.body.innerHTML = '<div style="display:grid;place-items:center;height:100vh;font:600 20px system-ui;color:#a9b6cc">Sessione terminata. Il report è aperto nel browser.</div>';
+  setTimeout(() => window.close(), 1500); };
+$('bEsci').onclick = async () => { if (confirm(T('Chiudere Guida Monitor? Il monitoraggio si ferma e viene salvato il report della serata.'))) { await fetch('/api/esci', {method: 'POST', body: '{}'}); window.close(); } };
+
+
+// ---------------------------------------------------------------- camera e campo
+// [modello, pixel µm, larghezza px, altezza px]
+const CAMERE = [['ASI585MC', 2.9, 3840, 2160], ['ASI678MC', 2.0, 3840, 2160], ['ASI662MC', 2.9, 1920, 1080], ['ASI715MC', 1.45, 3840, 2160],
+  ['ASI533MC', 3.76, 3008, 3008], ['ASI2600MC', 3.76, 6248, 4176], ['ASI2400MC', 5.94, 6072, 4042], ['ASI294MC', 4.63, 4144, 2822],
+  ['ASI183MC', 2.4, 5496, 3672], ['ASI1600MM', 3.8, 4656, 3520], ['ASI6200MC', 3.76, 9576, 6388], ['ASI224MC', 3.75, 1304, 976]];
+function campoCam(c) { const sc = 206.265 * (+c.cam_px || 2.9) / (+c.focale || 700); return [sc, (+c.cam_w || 3840) * sc / 3600, (+c.cam_h || 2160) * sc / 3600]; }
+function opzioniCamere(sel) { return CAMERE.map(k => `<option value="${k[0]}" ${k[0] === sel ? 'selected' : ''}>${k[0]} · ${k[1]} µm · ${k[2]}×${k[3]}</option>`).join('')
+  + `<option value="altra" ${!CAMERE.some(k => k[0] === sel) ? 'selected' : ''}>Altra camera (inserisci i dati)</option>`; }
+function testoCampo(c) { const [sc, w, h] = campoCam(c); return L('Scala', 'Scale') + ` ${fmt(sc, 2)}"/px · ` + L('campo', 'field') + ` ${fmt(w, 2)}° × ${fmt(h, 2)}° (${fmt(w * 60, 0)}′ × ${fmt(h * 60, 0)}′)`; }
+
+
+// pannello camera riusato da impostazioni e configurazione guidata
+function pannelloCam(box, d, onchange) {
+  const altra = !CAMERE.some(k => k[0] === d.cam_modello);
+  box.innerHTML = `<div class="two">
+    <div class="field"><label>Camera di ripresa</label><select class="cSel">${opzioniCamere(d.cam_modello)}</select></div>
+    <div class="field"><label>Focale effettiva (mm)</label><input class="cFoc" type="number" min="50" max="5000" step="1" value="${d.focale}"><small>con riduttore o spianatore, se lo usi</small></div></div>
+    <div class="three cAltra" style="display:${altra ? 'grid' : 'none'};grid-template-columns:1fr 1fr 1fr;gap:10px">
+    <div class="field"><label>Pixel (µm)</label><input class="cPx" type="number" step="0.01" min="0.5" max="20" value="${d.cam_px}"></div>
+    <div class="field"><label>Larghezza (px)</label><input class="cW" type="number" min="100" max="20000" value="${d.cam_w}"></div>
+    <div class="field"><label>Altezza (px)</label><input class="cH" type="number" min="100" max="20000" value="${d.cam_h}"></div></div>
+    <div class="cCampo" style="color:var(--tx3);font-size:13px;margin:2px 0 6px"></div>`;
+  const q = c => box.querySelector(c), agg = () => { q('.cCampo').textContent = testoCampo(d); onchange && onchange(); };
+  q('.cSel').onchange = e => { const k = CAMERE.find(x => x[0] === e.target.value);
+    if (k) { [d.cam_modello, d.cam_px, d.cam_w, d.cam_h] = k; q('.cAltra').style.display = 'none'; }
+    else { d.cam_modello = 'altra'; q('.cAltra').style.display = 'grid'; }
+    q('.cPx').value = d.cam_px; q('.cW').value = d.cam_w; q('.cH').value = d.cam_h; agg(); };
+  q('.cFoc').oninput = e => { d.focale = +e.target.value; agg(); };
+  q('.cPx').oninput = e => { d.cam_px = +String(e.target.value).replace(',', '.'); agg(); };
+  q('.cW').oninput = e => { d.cam_w = +e.target.value; agg(); };
+  q('.cH').oninput = e => { d.cam_h = +e.target.value; agg(); };
+  agg();
+}
+const camVuota = c => ({cam_modello: c.cam_modello || 'ASI585MC', cam_px: +c.cam_px || 2.9, cam_w: +c.cam_w || 3840, cam_h: +c.cam_h || 2160, focale: +c.focale || 700});
+let setCamD = null;
+
+// ---------------------------------------------------------------- configurazione guidata (primo avvio)
+const W = {passo: 0, d: {}, saltati: new Set()};
+const MONTATURE = [['skywatcher', 'Sky-Watcher', 'HEQ5, EQ6, EQ8'], ['celestron', 'Celestron', 'AVX, CGEM, CGX'], ['zwo', 'ZWO', 'AM3, AM5']];
+const TUBI = [['rifrattore', 'Rifrattore', '80–130 mm'], ['piccolo', 'Rifrattore piccolo', '50–60 mm'], ['newton', 'Newton', 'riflettore'],
+  ['sct', 'Schmidt-Cassegrain', 'tipo C8'], ['rc', 'Ritchey-Chrétien', 'tipo RC 8"']];
+const W_PASSI = ['benvenuto', 'montatura', 'tubo', 'camera', 'posizione', 'ip'];
+function wizApri(passo = 0) { const c = S.cfg; W.passo = passo; W.saltati = new Set();
+  W.d = {...camVuota(c), lingua: LANG, montatura: c.montatura || 'skywatcher', tubo: c.tubo || 'rifrattore', lat: +c.lat ? c.lat : '', lon: +c.lon ? c.lon : '', ip: c.ip || ''};
+  $('drawer').classList.remove('open'); $('wiz').classList.add('open'); wizMostra(); }
+function wizAnteprime() {
+  document.querySelectorAll('#wCorpo canvas[data-m]').forEach(cv => { const [x, w, h] = fitCanvas(cv);
+    x.clearRect(0, 0, w, h); x.save(); x.translate(w / 2, h * .5); x.scale(1.45, 1.45); x.translate(-w / 2, -h * .56);
+    const tubo = W_PASSI[W.passo] === 'tubo';   // per i tubi: vista dal lato del tubo
+    Montatura3D.disegna(x, w, h, {alt: 40, az: tubo ? 90 : 250, pier: 'West', lat: 45, view: tubo ? {yaw: 0, pitch: .25} : {yaw: -.65, pitch: .3}, montatura: cv.dataset.m, tubo: cv.dataset.t,
+      colori: {linea: 'transparent', testo: 'transparent', acc: '#22d3ee', nord: 'transparent'}}); x.restore(); }); }
+function wizMostra() {
+  const p = W_PASSI[W.passo], d = W.d, C = $('wCorpo'), ultimo = W.passo === W_PASSI.length - 1;
+  $('wPassi').innerHTML = W_PASSI.map((_, i) => `<i class="${i <= W.passo ? 'on' : ''}"></i>`).join('');
+  $('wConta').textContent = L(`${W.passo + 1} di ${W_PASSI.length}`, `${W.passo + 1} of ${W_PASSI.length}`);
+  $('wIndietro').style.visibility = W.passo ? 'visible' : 'hidden';
+  $('wSalta').style.display = W.passo ? '' : 'none';
+  $('wSalta').textContent = ultimo ? L('Salta e inizia', 'Skip and start') : T('Salta');
+  $('wAvanti').textContent = T(ultimo ? 'Salva e inizia' : W.passo ? 'Avanti' : 'Iniziamo');
+  if (p === 'benvenuto') { C.innerHTML = `<h2>${L('Benvenuto', 'Welcome')}</h2>
+    <div class="scelte lingue">${[['it', 'Italiano', 'IT'], ['en', 'English', 'EN']].map(l => `<div class="sc ${d.lingua === l[0] ? 'on' : ''}" data-v="${l[0]}"><span class="sigla">${l[2]}</span><b>${l[1]}</b></div>`).join('')}</div>
+    <p class="sub" style="margin-top:20px">${L(`Guida Monitor si collega al tuo ASIAIR via Wi-Fi e segue la guida in tempo reale:
+    RMS, correzioni, avvisi a voce, condensa, meridian flip e report di fine notte.<br><br>Ti serve un minuto: montatura, telescopio,
+    camera e focale, dove osservi e l'indirizzo IP dell'ASIAIR. Ogni passo si può saltare e cambiare dopo dalle impostazioni.`,
+    `Guida Monitor connects to your ASIAIR over Wi-Fi and follows your guiding in real time:
+    RMS, corrections, voice alerts, dew, meridian flip and an end-of-night report.<br><br>It takes a minute: mount, telescope,
+    camera and focal length, where you observe from and the ASIAIR IP address. You can skip any step and change it later in the settings.`)}</p>`;
+    C.querySelectorAll('.sc').forEach(e => e.onclick = async () => { if (e.dataset.v === LANG) return;
+      try { sessionStorage.setItem('wizRiapri', '1'); } catch (x) {}
+      await post('impostazioni', {lingua: e.dataset.v});
+      location.reload(); }); }
+  if (p === 'montatura') { C.innerHTML = `<h2>${T('Che montatura usi?')}</h2><p class="sub">${T('Serve per il disegno 3D che segue il telescopio durante la notte.')}</p>
+    <div class="scelte">${MONTATURE.map(m => `<div class="sc ${d.montatura === m[0] ? 'on' : ''}" data-v="${m[0]}"><canvas data-m="${m[0]}" data-t="${d.tubo}"></canvas><b>${m[1]}</b><small>${m[2]}</small></div>`).join('')}</div>`;
+    C.querySelectorAll('.sc').forEach(e => e.onclick = () => { d.montatura = e.dataset.v; W.saltati.delete(p); wizMostra(); }); }
+  if (p === 'tubo') { C.innerHTML = `<h2>${T('E il telescopio?')}</h2><p class="sub">${T('Scegli il tipo più simile al tuo.')}</p>
+    <div class="scelte">${TUBI.map(t => `<div class="sc ${d.tubo === t[0] ? 'on' : ''}" data-v="${t[0]}"><canvas data-m="${d.montatura}" data-t="${t[0]}"></canvas><b>${T(t[1])}</b><small>${T(t[2])}</small></div>`).join('')}</div>`;
+    C.querySelectorAll('.sc').forEach(e => e.onclick = () => { d.tubo = e.dataset.v; W.saltati.delete(p); wizMostra(); }); }
+  if (p === 'camera') { C.innerHTML = `<h2>${T('Camera e focale')}</h2><p class="sub">${L(`Servono per disegnare il campo inquadrato sull'immagine
+    di riferimento dell'oggetto e per misurare la FWHM delle stelle in secondi d'arco.`, `Used to draw your field of view on the target's reference image
+    and to measure star FWHM in arcseconds.`)}</p><div id="wCam"></div><div class="esito" id="wEsito"></div>`;
+    pannelloCam($('wCam'), d); }
+  if (p === 'posizione') { C.innerHTML = `<h2>${T('Da dove osservi?')}</h2><p class="sub">${L(`Latitudine e longitudine del tuo giardino o osservatorio, in gradi decimali.
+    Servono per calcolare meridiano, flip e altezza degli oggetti.`, `Latitude and longitude of your garden or observatory, in decimal degrees.
+    Used to work out meridian, flip and target altitude.`)}</p>
+    <div class="riga"><div><label>${T('Latitudine')}</label><input id="wLat" inputmode="decimal" placeholder="${T('es. 45.4642')}" value="${d.lat}"></div>
+    <div><label>${T('Longitudine')}</label><input id="wLon" inputmode="decimal" placeholder="${T('es. 9.1900')}" value="${d.lon}"></div></div>
+    <button class="ghost" id="wGeo" style="margin-top:14px">${T('◎ Usa la posizione di questo PC')}</button>
+    <div class="esito" id="wEsito"></div>
+    <div class="nota">${L(`Le trovi anche su Google Maps: clic destro sul punto, il primo numero è la latitudine, il secondo la longitudine.
+    Est e nord sono positivi. Restano solo su questo PC.`, `You can also find them on Google Maps: right-click the spot, the first number is the latitude, the second the longitude.
+    North and east are positive. They stay on this PC only.`)}</div>`;
+    $('wLat').oninput = e => d.lat = e.target.value; $('wLon').oninput = e => d.lon = e.target.value;
+    $('wGeo').onclick = () => { $('wEsito').textContent = T('Cerco la posizione…'); $('wEsito').style.color = 'var(--tx3)';
+      if (!navigator.geolocation) { $('wEsito').textContent = T('Non disponibile: inseriscile a mano.'); return; }
+      navigator.geolocation.getCurrentPosition(g => { d.lat = g.coords.latitude.toFixed(4); d.lon = g.coords.longitude.toFixed(4);
+        $('wLat').value = d.lat; $('wLon').value = d.lon; $('wEsito').textContent = T('Posizione trovata. Controllala prima di proseguire.'); $('wEsito').style.color = 'var(--ok)'; },
+        () => { $('wEsito').textContent = T('Posizione non disponibile: inseriscile a mano.'); $('wEsito').style.color = 'var(--warn)'; }, {timeout: 10000}); }; }
+  if (p === 'ip') { C.innerHTML = `<h2>${T("Indirizzo dell'ASIAIR")}</h2><p class="sub">${L(`Lo trovi nell'app ASIAIR, nelle impostazioni Wi-Fi.
+    Il PC deve essere collegato alla stessa rete: al Wi-Fi dell'ASIAIR o alla rete di casa, se l'ASIAIR è in modalità stazione.`,
+    `You'll find it in the ASIAIR app, in the Wi-Fi settings.
+    The PC must be on the same network: the ASIAIR's own Wi-Fi, or your home network if the ASIAIR is in station mode.`)}</p>
+    <label>${T("IP dell'ASIAIR")}</label><div class="riga" style="grid-template-columns:1fr auto"><input id="wIp" placeholder="${T('es. 192.168.1.50 oppure 10.0.0.1')}" value="${d.ip}">
+    <button class="ghost" id="wProva">${T('Prova la connessione')}</button></div><div class="esito" id="wEsito"></div>
+    <div class="nota">${T("10.0.0.1 è l'indirizzo dell'ASIAIR quando ti colleghi direttamente al suo Wi-Fi.")}</div>`;
+    $('wIp').oninput = e => d.ip = e.target.value.trim();
+    $('wProva').onclick = async () => { const e = $('wEsito'); e.style.color = 'var(--tx3)'; e.textContent = T('Provo…');
+      try { const r = await (await fetch('/api/prova_ip?ip=' + encodeURIComponent(d.ip))).json();
+        e.textContent = r.ok ? T('ASIAIR raggiunto.') : L('Non raggiungibile: ', 'Not reachable: ') + r.errore; e.style.color = r.ok ? 'var(--ok)' : 'var(--err)'; }
+      catch (x) { e.textContent = T('Errore nella prova'); e.style.color = 'var(--err)'; } }; }
+  requestAnimationFrame(wizAnteprime);
+}
+function wizErrore(t) { const e = $('wEsito'); if (e) { e.textContent = T(t); e.style.color = 'var(--err)'; } }
+async function wizFine() {   // salva i passi non saltati
+  const d = W.d, sk = W.saltati, dati = {wizard_fatto: true};
+  if (!sk.has('montatura')) dati.montatura = d.montatura;
+  if (!sk.has('tubo')) dati.tubo = d.tubo;
+  if (!sk.has('camera')) Object.assign(dati, {cam_modello: d.cam_modello, cam_px: d.cam_px, cam_w: d.cam_w, cam_h: d.cam_h, focale: d.focale});
+  if (!sk.has('posizione') && d.lat !== '' && d.lon !== '') Object.assign(dati, {lat: d.lat, lon: d.lon});
+  if (!sk.has('ip') && d.ip) dati.ip = d.ip;
+  await post('impostazioni', dati);
+  $('wiz').classList.remove('open'); toast('Configurazione salvata');
+}
+$('wIndietro').onclick = () => { if (W.passo) { W.passo--; wizMostra(); } };
+$('wSalta').onclick = () => { W.saltati.add(W_PASSI[W.passo]); if (W.passo === W_PASSI.length - 1) return wizFine(); W.passo++; wizMostra(); };
+$('wAvanti').onclick = async () => { const p = W_PASSI[W.passo], d = W.d; W.saltati.delete(p);
+  if (p === 'camera' && !(d.focale >= 50 && d.cam_px > 0 && d.cam_w >= 100 && d.cam_h >= 100)) return wizErrore('Controlla focale e dati della camera.');
+  if (p === 'posizione') { const la = parseFloat(String(d.lat).replace(',', '.')), lo = parseFloat(String(d.lon).replace(',', '.'));
+    if (!(la >= -90 && la <= 90) || !(lo >= -180 && lo <= 180) || (!la && !lo)) return wizErrore('Inserisci una latitudine (−90…90) e una longitudine (−180…180) valide.');
+    d.lat = la; d.lon = lo; }
+  if (p === 'ip') { if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(d.ip)) return wizErrore('Scrivi un indirizzo come 192.168.1.50');
+    return wizFine(); }
+  W.passo++; wizMostra(); };
+$('bWiz').onclick = () => wizApri();
+addEventListener('resize', () => { if ($('wiz').classList.contains('open')) wizAnteprime(); });
+
+// ---------------------------------------------------------------- immagini
+let imgTipo = 'rif', imgInfo = {}, imgErr = null, imgChiave = '';
+document.querySelectorAll('#segImg button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#segImg button').forEach(x => x.classList.remove('on')); b.classList.add('on'); imgTipo = b.dataset.t; imgChiave = ''; mostraImg(); });
+async function pollImg() {
+  mostraImg();   // solo immagine di riferimento (internet): niente traffico verso l'ASIAIR
+}
+setInterval(pollImg, 10000); pollImg();
+function mostraImg() {
+  const img = $('img'), v = $('imgVuoto'), fov = $('fov');
+  let chiave, info = '';
+  if (imgTipo === 'rif') {
+    const o = S && S.oggetto;
+    if (!o) { img.style.display = 'none'; fov.style.display = 'none'; v.style.display = 'grid'; v.textContent = T("Cerca un oggetto per vedere l'immagine di riferimento"); $('imgInfo').textContent = ''; return; }
+    const [, cw, ch] = campoCam(S.cfg), ampio = Math.round(Math.max(.5, Math.min(20, Math.max(cw, ch * 16 / 9) * 1.4)) * 100) / 100;
+    chiave = 'rif' + o.ra.toFixed(3) + o.dec.toFixed(3) + ampio;
+    info = L(`DSS2 a colori · ${o.nome} · il riquadro è il campo della camera`, `DSS2 colour · ${o.nome} · the frame is the camera field`) + ` (${fmt(cw, 2)}° × ${fmt(ch, 2)}°)`;
+    const fw = Math.min(100, cw / ampio * 100), fh = Math.min(100, ch / (ampio * 450 / 800) * 100);
+    Object.assign(fov.style, {display: 'block', width: fw + '%', height: fh + '%', left: (100 - fw) / 2 + '%', top: (100 - fh) / 2 + '%'});
+  } else {
+    fov.style.display = 'none';
+    const i = imgInfo[imgTipo];
+    if (!i) { img.style.display = 'none'; v.style.display = 'grid';
+      v.textContent = imgErr || (imgTipo === 'stack' ? 'Lo stack parte con il primo light di stanotte (serve numpy: pip install numpy)' : 'Nessun light ancora'); $('imgInfo').textContent = ''; return; }
+    chiave = imgTipo + i.file;
+    info = imgTipo === 'stack' ? `${i.cartella} · stack di ${i.n} pose da ${i.esp}s · ${dur((i.n || 0) * (i.esp || 0))} di integrazione${i.scartati ? ' · ' + i.scartati + ' esclusi' : ''} · ultimo ${hm(i.t)}`
+                               : `${i.cartella} · light da ${i.esp}s · ${i.n_light} stanotte · ${hm(i.t)}` +
+                                 (i.stelle != null ? ` · ${i.stelle} stelle` : '') + (i.fwhm ? ` · FWHM ${fmt(i.fwhm, 1)}"` : '') +
+                                 (i.temp != null ? ` · sensore ${fmt(+i.temp, 1)} °C` : '');
+  }
+  $('imgInfo').textContent = info;
+  if (chiave !== imgChiave) { imgChiave = chiave; v.style.display = 'grid'; v.textContent = T('Carico…');
+    img.onload = () => { v.style.display = 'none'; img.style.display = 'block'; };
+    img.onerror = () => { v.style.display = 'grid'; v.textContent = T(imgTipo === 'rif' ? 'Immagine di riferimento non disponibile (serve internet)' : 'Immagine non disponibile'); img.style.display = 'none'; };
+    img.src = '/api/img/' + imgTipo + '?k=' + encodeURIComponent(chiave); }
+}
+$('imgBox').onclick = () => { if ($('img').style.display === 'block') { $('lbImg').src = $('img').src; $('lb').classList.add('open'); } };
+$('lb').onclick = () => $('lb').classList.remove('open');
+window.addEventListener('resize', render);
+</script>
+</body>
+</html>
