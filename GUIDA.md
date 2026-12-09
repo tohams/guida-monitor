@@ -113,6 +113,8 @@ Il pulsante **Meridian Flip** nella barra in alto serve se fai il flip a mano: s
 | 🌙 **Notte rossa** | Tutta l'interfaccia in rosso, per non perdere l'adattamento al buio. |
 | ⚙ **Impostazioni** | Vedi [§9](#9-impostazioni). |
 
+**Chiudere la finestra con la X non ferma il programma**: resta nell'area di notifica, accanto all'orologio, e gli avvisi a voce continuano. Clicca l'icona per riaprire la finestra; con il tasto destro trovi anche **Termina sessione e crea il report**. Se non vedi l'icona, premi la freccia `^` vicino all'orologio.
+
 ## 8. Il report di fine notte
 
 Il report è una pagina HTML salvata in `sessioni\`, che si apre con qualsiasi browser e si può condividere. Contiene:
@@ -160,7 +162,7 @@ Nessun dato viene inviato da nessuna parte. Le uniche richieste a internet sono 
 
 ## 11. Simulatore e report dai log ASIAIR
 
-**Simulatore.** Doppio clic su `Prova con il simulatore.bat` (oppure `GuidaMonitor2.exe --sim`, o dal codice doppio clic su `simulatore.py`) avvia un ASIAIR finto sul PC, con guida, dither, autofocus e qualche deriva in DEC. Utile per provare il programma di giorno o per vedere le impostazioni senza telescopio.
+**Simulatore.** Doppio clic su `Prova con il simulatore.bat` (oppure `GuidaMonitor.exe --sim`, o dal codice doppio clic su `simulatore.py`) avvia un ASIAIR finto sul PC, con guida, dither, autofocus e qualche deriva in DEC. Utile per provare il programma di giorno o per vedere le impostazioni senza telescopio.
 
 **Report dai log ASIAIR.** Se una notte il programma non era acceso, puoi creare il report dal log di guida dell'ASIAIR (`PHD2_GuideLog_*.txt`, che si scarica dall'app):
 

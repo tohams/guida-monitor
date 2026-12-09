@@ -420,6 +420,8 @@ async function poll() {
   if (!primoAperto && (riapri || (!S.cfg.wizard_fatto && daConfigurare(S.cfg)))) { primoAperto = true; wizApri(); }   // primo avvio
 }
 setInterval(poll, 1000); poll();
+// finestra chiusa con la X: il programma continua nell'area di notifica e lo segnala con un fumetto
+addEventListener('pagehide', () => navigator.sendBeacon('/api/finestra_chiusa', '{}'));
 setInterval(() => { $('clock').textContent = new Date(Date.now()).toLocaleTimeString(LOCALE()); }, 250);
 
 // ---------------------------------------------------------------- stato principale

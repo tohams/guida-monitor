@@ -1,7 +1,7 @@
 """
-Guida Monitor 2 - ASIAIR
-------------------------
-Legge in diretta dall'ASIAIR (nessun OCR):
+Guida Monitor - ASIAIR
+----------------------
+Legge in diretta dall'ASIAIR:
   porta 4400  server della guida (formato PHD2): ogni frame RA/DEC, correzioni,
               dither, stella persa, stato della guida, coordinate e lato della montatura
   porta 4700  eventi della camera: temperatura, cooler, Wi-Fi, ed eventi (autofocus...)
@@ -9,9 +9,9 @@ Interfaccia: pagina web locale (http://127.0.0.1:8765), aperta in una finestra d
 
 Avvio:   python app.py            (usa l'IP nelle impostazioni)
          python app.py --sim      (simulatore: prova senza camera)
-Exe:     python -m PyInstaller --onefile --noconsole --name GuidaMonitor2 --icon icona.ico
-             --add-data "ui;ui" app.py
-Pacchetti: pip install pywin32   (solo per la voce; senza, funziona tutto tranne la voce)
+Exe:     python -m PyInstaller --onefile --noconsole --name GuidaMonitor --icon icona.ico
+             --add-data "ui;ui" --add-data "icona.ico;." app.py
+Pacchetti: pip install pywin32   (voce e icona nell'area di notifica; senza, il resto funziona)
 """
 import json, math, os, queue, re, socket, subprocess, sys, threading, time, urllib.parse, urllib.request
 import webbrowser
@@ -21,6 +21,7 @@ from pathlib import Path
 
 import astro
 import lingua
+import tray
 
 # ------------------------------------------------------------------ percorsi
 if getattr(sys, "frozen", False):
@@ -1164,6 +1165,63 @@ class Handler(BaseHTTPRequestHandler):
     S = None
     IMG = None
     RIF = (None, None)
+    ULTIMO_POLL = 0.0       # ultima richiesta di stato: dice se c'e' ancora una finestra aperta
+    ATTESA_CHIUSURA = 4     # secondi per capire se la finestra e' chiusa o solo ricaricata
+    TRAY = None             # icona nell'area di notifica
+
+    @staticmethod
+    def finestra_chiusa(t0):
+        """La pagina avvisa quando si chiude (X) ma anche quando si ricarica: conta come chiusa solo se
+        nel frattempo nessuna finestra ha ripreso a chiedere lo stato. Il programma continua
+        nell'area di notifica; se l'icona non c'e' esce, per non restare acceso di nascosto."""
+        time.sleep(Handler.ATTESA_CHIUSURA)
+        if Handler.ULTIMO_POLL > t0 + 1.5:     # ricaricata, oppure c'e' un'altra finestra
+            return
+        if Handler.TRAY and Handler.TRAY.attiva():
+            Handler.TRAY.avviso("Il monitoraggio e gli avvisi continuano. Clicca l'icona per riaprire la finestra.")
+            return
+        Handler.esci()
+
+    @staticmethod
+    def chiudi():
+        if Handler.TRAY:
+            Handler.TRAY.togli()
+        os._exit(0)
+
+    @staticmethod
+    def esci():
+        """Salva il report ed esce."""
+        try:
+            import report
+            report.crea(Handler.S, Handler.IMG)
+        except Exception:
+            pass
+        Handler.chiudi()
+
+    @staticmethod
+    def termina():
+        """Crea il report e lo apre nel browser; restituisce il percorso (None se non riuscito)."""
+        path = None
+        try:
+            import report
+            path = report.crea(Handler.S, Handler.IMG)
+        except Exception as e:
+            Handler.S.evento(f"Report non creato: {e}", "err")
+        if path:
+            try:
+                os.startfile(str(path))                     # Windows: browser predefinito
+            except Exception:
+                try:
+                    webbrowser.open(Path(path).resolve().as_uri())
+                except Exception:
+                    pass
+        return path
+
+    @staticmethod
+    def termina_da_icona():
+        Handler.termina()
+        time.sleep(1.5)
+        Handler.chiudi()
 
     def log_message(self, *a):
         pass
@@ -1183,6 +1241,7 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(u.query)
         if u.path == "/api/stato":
+            Handler.ULTIMO_POLL = time.time()
             self._json(self.S.snapshot(int(q.get("f", ["0"])[0]), int(q.get("e", ["0"])[0])))
         elif u.path == "/api/report":
             try:
@@ -1267,31 +1326,17 @@ class Handler(BaseHTTPRequestHandler):
             dati = {}
         c = urllib.parse.urlparse(self.path).path.rsplit("/", 1)[-1]
         if c == "termina":
-            path = None
-            try:
-                import report
-                path = report.crea(self.S, self.IMG)
-            except Exception as e:
-                self.S.evento(f"Report non creato: {e}", "err")
-            if path:
-                try:
-                    os.startfile(str(path))                     # Windows: browser predefinito
-                except Exception:
-                    try:
-                        webbrowser.open(Path(path).resolve().as_uri())
-                    except Exception:
-                        pass
+            path = Handler.termina()
             self._json({"ok": True, "file": str(path) if path else None})
-            threading.Timer(1.5, lambda: os._exit(0)).start()
+            threading.Timer(1.5, Handler.chiudi).start()
+            return
+        if c == "finestra_chiusa":
+            threading.Thread(target=Handler.finestra_chiusa, args=(time.time(),), daemon=True).start()
+            self._json({"ok": True})
             return
         if c == "esci":
-            try:
-                import report
-                report.crea(self.S, self.IMG)
-            except Exception:
-                pass
             self._json({"ok": True})
-            threading.Timer(0.5, lambda: os._exit(0)).start()
+            threading.Timer(0.5, Handler.esci).start()
             return
         self.S.comando(c, dati.get("dati"))
         self._json({"ok": True})
@@ -1310,7 +1355,16 @@ def apri_finestra(url):
     webbrowser.open(url)
 
 
+class Server(ThreadingHTTPServer):
+    allow_reuse_address = False     # su Windows SO_REUSEADDR farebbe partire due copie sulla stessa porta
+
+
 def main():
+    try:                # prima di tutto il resto: una seconda copia non deve collegarsi all'ASIAIR
+        srv = Server(("127.0.0.1", PORTA_WEB), Handler)
+    except OSError:     # gia' in esecuzione: apri solo la finestra
+        apri_finestra(f"http://127.0.0.1:{PORTA_WEB}/")
+        return
     cfg = carica_cfg()
     sim = "--sim" in sys.argv
     porte = (4400, 4700)
@@ -1330,14 +1384,11 @@ def main():
     Handler.IMG = type("X", (), {"img": {}, "info": lambda self: ({}, None)})()
     threading.Thread(target=S.ciclo, daemon=True).start()
     threading.Thread(target=controlla_aggiornamenti, daemon=True).start()
-    try:
-        srv = ThreadingHTTPServer(("127.0.0.1", PORTA_WEB), Handler)
-    except OSError:     # gia' in esecuzione: apri solo la finestra
-        apri_finestra(f"http://127.0.0.1:{PORTA_WEB}/")
-        return
+    url = f"http://127.0.0.1:{PORTA_WEB}/"
+    Handler.TRAY = tray.Tray(RISORSE / "icona.ico", lambda: apri_finestra(url), Handler.termina_da_icona)
     if "--no-browser" not in sys.argv:
-        threading.Timer(0.8, apri_finestra, args=(f"http://127.0.0.1:{PORTA_WEB}/",)).start()
-    print(f"Guida Monitor 2 su http://127.0.0.1:{PORTA_WEB}/  (Ctrl+C per uscire)")
+        threading.Timer(0.8, apri_finestra, args=(url,)).start()
+    print(f"Guida Monitor su http://127.0.0.1:{PORTA_WEB}/  (Ctrl+C per uscire)")
     srv.serve_forever()
 
 

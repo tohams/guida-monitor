@@ -94,7 +94,7 @@ I wrote it to understand what my mount was really doing during the night. The nu
 
 1. Go to **[Releases](../../releases)** and download `GuidaMonitor-<version>.zip`.
 2. Extract it to a folder, for example `Documents\GuidaMonitor`.
-3. Run `GuidaMonitor2.exe`.
+3. Run `GuidaMonitor.exe`.
 
 No Python or anything else to install: everything is inside the exe.
 
@@ -139,7 +139,7 @@ git clone https://github.com/dariop96/guida-monitor.git
 cd guida-monitor
 python -m pip install -r requirements.txt
 python app.py --sim        & rem try it with the simulator (or double-click simulatore.py)
-build.bat                  & rem builds dist\GuidaMonitor2.exe
+build.bat                  & rem builds dist\GuidaMonitor.exe
 ```
 
 `build.bat` first checks that every library is installed and tells you which one is missing.

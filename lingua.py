@@ -52,6 +52,11 @@ ESATTE = {
     "Prova della voce. Guida a zero virgola cinque": "Voice test. Guiding at zero point five",
     "Prova voce: voce di Windows attiva": "Voice test: Windows voice active",
     "Impostazioni salvate": "Settings saved",
+    # icona nell'area di notifica
+    "Apri Guida Monitor": "Open Guida Monitor",
+    "Termina sessione e crea il report": "End session and create the report",
+    "Il monitoraggio e gli avvisi continuano. Clicca l'icona per riaprire la finestra.":
+        "Monitoring and alerts continue. Click the icon to reopen the window.",
     # stati della guida (ASIAIR)
     "guida attiva": "guiding", "guida ferma": "guiding stopped", "calibrazione": "calibrating",
     "stella persa": "star lost", "solo esposizioni (guida non attiva)": "looping (not guiding)",

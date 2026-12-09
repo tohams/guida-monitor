@@ -94,7 +94,7 @@ L'ho scritto per capire cosa faceva davvero la mia montatura durante la notte. I
 
 1. Vai su **[Releases](../../releases)** e scarica `GuidaMonitor-<versione>.zip`.
 2. Estrai lo zip in una cartella, per esempio `Documenti\GuidaMonitor`.
-3. Avvia `GuidaMonitor2.exe`.
+3. Avvia `GuidaMonitor.exe`.
 
 Non serve installare Python né altro: tutto è dentro l'exe.
 
@@ -139,7 +139,7 @@ git clone https://github.com/dariop96/guida-monitor.git
 cd guida-monitor
 python -m pip install -r requirements.txt
 python app.py --sim        & rem prova con il simulatore (oppure doppio clic su simulatore.py)
-build.bat                  & rem crea dist\GuidaMonitor2.exe
+build.bat                  & rem crea dist\GuidaMonitor.exe
 ```
 
 `build.bat` controlla prima che ci siano tutte le librerie e, se ne manca qualcuna, ti dice quale.

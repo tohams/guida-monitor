@@ -117,6 +117,8 @@ The *Meridian Flip* button in the top bar is for manual flips: it pauses alerts 
 | 🌙 Night mode | Whole interface in red, to keep your dark adaptation. |
 | ⚙ Settings | See [§9](#9-settings). |
 
+*Closing the window with the X doesn't stop the program*: it stays in the notification area, next to the clock, and voice alerts continue. Click the icon to reopen the window; right-click it for *End session and create the report*. If you can't see the icon, press the `^` arrow near the clock.
+
 ## 8. The end-of-night report
 
 The report is an HTML page saved in `sessioni\`; it opens in any browser and can be shared. It contains:
@@ -164,7 +166,7 @@ No data is sent anywhere. The only internet requests are the reference image (CD
 
 ## 11. Simulator and reports from ASIAIR logs
 
-**Simulator.** Double-click `Prova con il simulatore.bat` (or `GuidaMonitor2.exe --sim`, or from source double-click `simulatore.py`) starts a fake ASIAIR on the PC, with guiding, dithers, autofocus and some DEC drifts. Useful for trying the program in daylight.
+**Simulator.** Double-click `Prova con il simulatore.bat` (or `GuidaMonitor.exe --sim`, or from source double-click `simulatore.py`) starts a fake ASIAIR on the PC, with guiding, dithers, autofocus and some DEC drifts. Useful for trying the program in daylight.
 
 **Report from ASIAIR logs.** If the program wasn't running one night, you can create the report from the ASIAIR guide log (`PHD2_GuideLog_*.txt`, downloadable from the app):
 
