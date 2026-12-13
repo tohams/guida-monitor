@@ -29,6 +29,9 @@ UI = Path(__file__).resolve().parent / "ui"
 APP_ID = "guida-monitor-mac"
 SPOKEN_FILTERS = {"OIII": "oxygen three", "Ha": "hydrogen alpha", "SII": "sulfur two",
                   "L": "luminance", "R": "red", "G": "green", "B": "blue"}
+DEMO_FILTERS = ("L", "OIII", "Ha", "SII")
+DEMO_PER_FILTER = 2
+DEMO_SECONDS = 4
 DEFAULTS = dict(app.DEFAULT, lingua="en", volume=80, keep_awake=True, location_set=False,
                 support="tripod", counterweight="none")
 LIMITS = {
@@ -268,6 +271,8 @@ class Session:
         self.capture = Capture()
         self.resumed_frame = False
         self.next_replay = self.next_frame = self.focus_end = 0
+        self.demo_next_at = None
+        self.demo_frame = 0
         self.side = "West"
         self.startup_alerted = set()
         if demo:
@@ -327,7 +332,7 @@ class Session:
                     self.capture = Capture()
                     self.resumed_frame = False
 
-    def ingest(self, name, event, raw=b""):
+    def ingest(self, name, event, raw=b"", *, at=None):
         s = self.state
         with s.lock:
             if self.done.is_set():
@@ -343,7 +348,7 @@ class Session:
             else:
                 kind = event.get("Event")
                 if kind in ("Sequence", "Exposure", "SaveImage", "WheelMove"):
-                    now = time.time()
+                    now = time.time() if at is None else at
                     self.capture.ingest(event, now)
                     if kind in ("Sequence", "Exposure"):
                         self.sync_exposure(now)
@@ -395,6 +400,7 @@ class Session:
         filters = tuple(SPOKEN_FILTERS)
         if name not in filters:
             raise ValueError("Choose a simulator filter.")
+        self.demo_frame = 0
         slot = filters.index(name)
         # Each preview has its own silent starting position. The second event
         # follows the normal change detector and speech path.
@@ -405,6 +411,7 @@ class Session:
 
     def simulate_autorun(self):
         """Fast-forward an independent example to the last frame, with no timer."""
+        self.demo_frame = 0
         self.ingest("camera", dict(Event="Sequence", state="start"))
         self.ingest("camera", dict(Event="Sequence", state="frame_start", frame_type="light",
                                    target={"current_name": "Simulated field"},
@@ -415,8 +422,53 @@ class Session:
                                    frame_summary={"complete_num": 6, "total": 6}))
         self.ingest("camera", dict(Event="Sequence", state="complete"))
 
+    def start_demo_run(self):
+        now = time.time()
+        self.demo_frame = 0
+        self.demo_next_at = now
+        # A fresh wheel baseline keeps the first filter silent, including on replay.
+        self.ingest("camera", dict(Event="Sequence", state="reset"), at=now)
+        self.ingest("camera", dict(Event="Sequence", state="start"), at=now)
+        self.state.evento("Simulated Autorun started", "state")
+        self.advance_demo_run(now)
+
+    def demo_progress(self, finished):
+        group, offset = divmod(self.demo_frame - 1, DEMO_PER_FILTER)
+        group_frame = dict(current_index=offset + 1, complete_num=offset + int(finished),
+                           total=DEMO_PER_FILTER)
+        seq = dict(current_index=group + 1, total=len(DEMO_FILTERS), current_type="light",
+                   frame=group_frame)
+        summary = dict(current_index=self.demo_frame, complete_num=self.demo_frame if finished else self.demo_frame - 1,
+                       total=len(DEMO_FILTERS) * DEMO_PER_FILTER)
+        return dict(Event="Sequence", state="frame_complete" if finished else "frame_start",
+                    target=dict(current_name="Simulated field", seq=seq), frame_summary=summary)
+
+    def advance_demo_run(self, now):
+        # Replay boundary events at their scheduled times so late ticks don't
+        # lengthen exposures, invent overhead or miss a filter change.
+        while self.demo_next_at is not None and now >= self.demo_next_at:
+            at = self.demo_next_at
+            if self.demo_frame:
+                self.ingest("camera", dict(Event="Exposure", state="complete", page="autosave"), at=at)
+                self.ingest("camera", self.demo_progress(finished=True), at=at)
+                if self.demo_frame == len(DEMO_FILTERS) * DEMO_PER_FILTER:
+                    self.demo_next_at = None
+                    self.ingest("camera", dict(Event="Sequence", state="complete"), at=at)
+                    return
+            group, offset = divmod(self.demo_frame, DEMO_PER_FILTER)
+            if offset == 0:
+                label = DEMO_FILTERS[group]
+                self.ingest("camera", dict(Event="WheelMove", state="complete",
+                                           position=tuple(SPOKEN_FILTERS).index(label), filter_name=label), at=at)
+            self.demo_frame += 1
+            self.ingest("camera", self.demo_progress(finished=False), at=at)
+            self.ingest("camera", dict(Event="Exposure", state="start", page="autosave",
+                                       exp_us=DEMO_SECONDS * 1_000_000, gain=100), at=at)
+            self.demo_next_at = at + DEMO_SECONDS
+
     def simulate(self, now):
         """Exercise the real event handlers without network access or telescope control."""
+        self.advance_demo_run(now)
         if self.focus_end and now >= self.focus_end:
             self.ingest("camera", dict(Event="AutoFocus", state="complete"))
             self.focus_end = 0
@@ -464,7 +516,8 @@ class Session:
             except Exception:
                 logging.exception("Monitor tick failed")
                 s.evento("A monitoring update failed. Check the service log.", "err")
-            self.done.wait(1)
+            boundary = self.demo_next_at
+            self.done.wait(1 if boundary is None else min(1, max(.05, boundary - time.time())))
 
     def snapshot(self, frame, event):
         s = self.state
@@ -472,6 +525,10 @@ class Session:
             s.resolve_mount()  # Expire old coordinates even between monitoring ticks.
             data = s.snapshot(frame, event)
             data["run"] = self.capture.snapshot(data["t"]) if s.connesso_camera else None
+            if self.demo:
+                data["demo_running"] = self.demo_next_at is not None
+                data["demo_plan"] = dict(filters=DEMO_FILTERS, per_filter=DEMO_PER_FILTER,
+                                         seconds=DEMO_SECONDS, started=bool(self.demo_frame))
             if data["run"]:
                 data["run"]["resumed"] = self.resumed_frame
             data.pop("notte", None)
@@ -624,6 +681,16 @@ class Monitor:
                     session.focus_end = time.time() + 7
                 elif action == "side" and session.demo:
                     session.side = "East" if session.side == "West" else "West"
+                elif session.demo and action == "stoprun":
+                    if session.demo_next_at is None:
+                        raise ValueError("No simulated Autorun is running.")
+                    session.demo_next_at = None
+                    session.ingest("camera", dict(Event="Sequence", state="stop"))
+                    s.evento("Simulated Autorun stopped", "state")
+                elif session.demo and action in ("filter", "autorun", "run") and session.demo_next_at is not None:
+                    raise ValueError("Stop the simulated Autorun first.")
+                elif action == "run" and session.demo:
+                    session.start_demo_run()
                 elif action == "filter" and session.demo:
                     session.simulate_filter(args.get("filter"))
                 elif action == "autorun" and session.demo:

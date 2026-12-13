@@ -11,7 +11,13 @@ Open [the dashboard on this Mac](http://127.0.0.1:8765/) or double-click **Guida
 5. Close the tab or quit the browser. Stay logged in and leave the Mac powered with the lid open. The display may sleep. **Keep Mac awake** uses an idle-sleep assertion for the active session. It cannot override forced sleep, lid closure, shutdown or lost power.
 6. Return to the dashboard and choose **End session** to stop monitoring, release idle sleep prevention and save the report. **Save report** updates the same report while monitoring continues. View up to 100 recent sessions in **Reports**.
 
-**Try simulator** works offline without any rig. Choose a filter and click **Change filter** to hear its announcement. Click **Complete Autorun** to hear the completion alert immediately and see the finished sample run. You can replay either alert as often as you like, in any order. **Autofocus** and **Change pier side** are also available.
+## Try the simulator
+
+Choose **Try simulator** and then **Start Autorun**. The Mac simulates eight four-second exposures in 32 seconds. Watch the exposure countdown and completed frames in **Current run**. Each filter gets two frames. The run starts quietly on L, then announces OIII, Ha and SII at eight-second intervals. After the eighth frame you’ll hear “Autorun complete.”
+
+**Stop Autorun** ends the sample early without a completion alert. Use **Run again** to repeat it. The timer continues with the browser closed. **Pause alerts** silences speech while progress continues.
+
+Between runs, choose a filter and click **Change filter** to hear its announcement. **Complete Autorun** plays the completion alert immediately and shows a finished example. **Autofocus** and **Change pier side** are also available.
 
 The simulator uses the same voice, volume and pause settings as live monitoring. It keeps its own reports and never automatically resumes. End it before starting a live session.
 

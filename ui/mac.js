@@ -133,29 +133,34 @@ function progress(id,value,total) {
   $(id).max=total;
   $(id).value=Math.max(0,Math.min(total,value));
 }
-function renderFinish(run,now) {
+function renderFinish(run,now,showSeconds) {
   const end=run.estimated_finish;
   const show=Number.isFinite(end) && end>now;
   visible('runFinish',show);
   if (!show) return;
-  const date=new Date(Math.round(end/60)*60000);
+  const date=new Date(showSeconds?end*1000:Math.round(end/60)*60000);
   const today=new Date(now*1000), tomorrow=new Date(today);
   tomorrow.setDate(today.getDate()+1);
   const day=date.toDateString()===today.toDateString()?'':date.toDateString()===tomorrow.toDateString()
     ?'Tomorrow ':date.toLocaleDateString([], {month:'short',day:'numeric'})+' ';
-  text('finishTime',day+date.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}));
+  const format={hour:'numeric',minute:'2-digit'};
+  if(showSeconds)format.second='2-digit';
+  text('finishTime',day+date.toLocaleTimeString([],format));
   $('finishTime').dateTime=date.toISOString();
   const minutes=Math.ceil((end-now)/60);
-  const left=minutes>=60?Math.floor(minutes/60)+'h '+(minutes%60)+'m':minutes+'m';
+  const left=showSeconds?Math.ceil(end-now)+'s':
+    minutes>=60?Math.floor(minutes/60)+'h '+(minutes%60)+'m':minutes+'m';
   text('runLeft',left+' left in run');
   $('runFinish').title='Estimated end of all '+run.total+' frames at '+run.duration+' s per exposure'
     +(run.frame_gap!=null?', including typical gaps of '+fmt(run.frame_gap,1,' s'):'')+'. Times are local.';
 }
+let demoAnimation;
 function renderRun(s) {
+  cancelAnimationFrame(demoAnimation);
   const r=s.run;
   visible('runPanel',!!r);
   if(!r)return;
-  renderFinish(r,s.t);
+  renderFinish(r,s.t,s.demo_running);
   const finished=['complete','stopped','failed'].includes(r.state);
   const exposing=r.state==='exposing' && Number.isFinite(r.started);
   const seconds=exposing?Math.max(0,s.t-r.started):null;
@@ -183,11 +188,53 @@ function renderRun(s) {
   const duration=r.duration?exposureTime(r.duration):'';
   text('shotTime',exposing?[exposureTime(Math.floor(seconds)),duration].filter(Boolean).join(' / '):duration || '—');
   progress('shotProgress',seconds,r.duration);
+  // Smooth the short demo exposures between polls. Only the service advances frames.
+  if(s.demo_running && exposing && r.duration && !matchMedia('(prefers-reduced-motion: reduce)').matches){
+    const start=performance.now()-seconds*1000;
+    const draw=t=>{
+      if(s!==session || document.hidden || reports)return;
+      const value=Math.min(r.duration,Math.max(seconds,(t-start)/1000));
+      $('shotProgress').value=value;
+      if(value<r.duration)demoAnimation=requestAnimationFrame(draw);
+    };
+    demoAnimation=requestAnimationFrame(draw);
+  }
   const left=exposing && r.duration?exposureTime(Math.max(0,Math.ceil(r.duration-seconds)))+' left':'';
   const details=exposing?[left,r.resumed?'Estimated':r.duration?r.duration+' s':''].filter(Boolean)
     :[status,clock(r.updated)];
   text('shotDetails',details.join(' · '));
   $('shotDetails').title=r.resumed?'Estimated from the exposure start before the monitor reconnected':'';
+}
+function renderDemo(s){
+  visible('demoPanel',s.demo);
+  if(!s.demo)return;
+  const running=s.demo_running, plan=s.demo_plan;
+  text('simHint',s.monitor==='pausa'?'Resume alerts to hear previews.':
+    !s.cfg.voce?'Turn on voice alerts in Settings.':
+    running?'Filter and finish previews are on hold.':'Play an alert on this Mac.');
+  $('simFocus').disabled=!!s.af_da;
+  for(const id of ['simFilter','simChangeFilter','simAutorun'])$(id).disabled=running;
+  const frames=plan.filters.length*plan.per_filter;
+  text('simPlan',frames+' frames × '+plan.seconds+' s · '+frames*plan.seconds+' s total');
+  text('simRunLabel',running?'Stop Autorun':plan.started?'Run again':'Start Autorun');
+  $('simRun').dataset.running=String(running);
+  $('simRun').querySelector('path').setAttribute('d',icons[running?'stop':'play']);
+  const steps=$('simSteps');
+  const completed=plan.started?s.run?.completed || 0:0;
+  plan.filters.forEach((label,i)=>{
+    let step=steps.children[i];
+    if(!step){
+      step=document.createElement('li');
+      step.append(document.createElement('b'),document.createElement('span'));
+      steps.append(step);
+    }
+    const count=Math.min(plan.per_filter,Math.max(0,completed-i*plan.per_filter));
+    const active=running && s.run?.group===i+1;
+    step.setAttribute('aria-current',active?'step':'false');
+    step.classList.toggle('done',count===plan.per_filter);
+    step.firstChild.textContent=label;
+    step.lastChild.textContent=count+'/'+plan.per_filter;
+  });
 }
 function renderSession(){
   const s=session, c=s.camera, m=s.mount, v=state.voice, r=s.rms;
@@ -216,10 +263,7 @@ function renderSession(){
   text('connectionHint', 'Check the ASIAIR address, Wi-Fi and Local Network access for Python in System Settings. Retrying automatically.');
   text('duration',elapsed(Math.max(0,s.t-s.started)));
   text('pause',s.monitor==='pausa'?'Resume alerts':'Pause alerts');
-  visible('demoPanel',s.demo);
-  if(s.demo)text('simHint',s.monitor==='pausa'?'Resume alerts to hear previews.':
-    !s.cfg.voce?'Turn on voice alerts in Settings.':'Play an alert on this Mac.');
-  $('simFocus').disabled=!!s.af_da;
+  renderDemo(s);
   for (const [id, value] of Object.entries({rms:r?.tot,ra:r?.ra,dec:r?.dec,limit:s.soglia}))
     text(id,fmt(value,2,'″'));
   $('rms').style.color=r?.tot>s.soglia?'var(--amber)':'var(--mint)';
@@ -414,6 +458,11 @@ $('confirmEnd').onclick=async()=>{
   if(result)toast('Session ended. Report saved in Reports.');
 };
 $('save').onclick=async()=>{if(await action('report'))toast('Report saved in Reports');};
+$('simRun').onclick=async()=>{
+  $('simRun').disabled=true;
+  try {await action(session.demo_running?'stoprun':'run');}
+  finally {$('simRun').disabled=false;}
+};
 $('simFocus').onclick=()=>action('focus');
 $('simFlip').onclick=()=>action('side');
 $('simChangeFilter').onclick=()=>action('filter',{filter:$('simFilter').value});

@@ -324,16 +324,98 @@ class WebMonitorTests(unittest.TestCase):
             self.assertFalse(self.monitor.voice.messages)
 
     def test_filter_and_autorun_previews_cannot_inject_live_events(self):
+        self.replace(wm.Session, "loop", lambda session: None)
         session = self.start()
         with session.state.lock:
             before = session.state.ne
-            with self.assertRaises(ValueError):
-                self.command("filter", filter="Ha")
-            with self.assertRaises(ValueError):
-                self.command("autorun")
+            for name, args in (("filter", {"filter": "Ha"}), ("autorun", {}), ("run", {}), ("stoprun", {})):
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    self.command(name, **args)
             self.assertEqual(session.state.ne, before)
             self.assertIsNone(session.snapshot(0, 0)["run"])
             self.assertFalse(self.monitor.voice.messages)
+
+    def timed_demo(self):
+        """Step the simulator and the camera event clock together without sleeping."""
+        self.replace(wm.Session, "loop", lambda session: None)
+        clock = Mock(return_value=1_800_000_000.0)
+        self.replace(wm.time, "time", clock)
+        session = self.start(demo=True)
+
+        def tick(seconds=1):
+            clock.return_value += seconds
+            session.simulate(clock.return_value)
+            session.capture_alerts(clock.return_value)
+            return session.snapshot(0, 0)
+
+        return tick
+
+    def test_timed_demo_repeats_eight_frames_and_speaks_only_transitions(self):
+        tick = self.timed_demo()
+        changes = [("Filter changed to " + label + ".", "ding")
+                   for label in ("oxygen three", "hydrogen alpha", "sulfur two")]
+        messages = self.monitor.voice.messages
+        for _ in range(2):
+            messages.clear()
+            self.command("run")
+            for elapsed in range(32):
+                snapshot = tick(0 if elapsed == 0 else 1)
+                self.assertTrue(snapshot["demo_running"])
+                run = snapshot["run"]
+                self.assertEqual((run["frame"], run["completed"], run["total"]),
+                                 (elapsed // 4 + 1, elapsed // 4, 8))
+                self.assertEqual((run["state"], run["duration"]), ("exposing", 4))
+                self.assertEqual(run["filter_name"], ("L", "OIII", "Ha", "SII")[elapsed // 8])
+                self.assertEqual(messages, changes[:elapsed // 8])
+            finished = tick()
+            self.assertFalse(finished["demo_running"])
+            self.assertEqual((finished["run"]["state"], finished["run"]["completed"]), ("complete", 8))
+            tick()
+            self.assertEqual(messages, changes + [("Autorun complete.", "ding")])
+
+    def test_timed_demo_rejects_overlapping_previews_and_stops_only_the_run(self):
+        tick = self.timed_demo()
+        self.command("run")
+        first = tick()
+        for name, args in (("run", {}), ("filter", {"filter": "Ha"}), ("autorun", {})):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.command(name, **args)
+        self.assertTrue(tick()["demo_running"])
+        self.command("stoprun")
+        stopped = tick(35)
+        self.assertEqual(stopped["id"], first["id"])
+        self.assertTrue(stopped["demo"])
+        self.assertFalse(stopped["demo_running"])
+        self.assertEqual(stopped["run"]["state"], "stopped")
+        self.assertNotIn(("Autorun complete.", "ding"), self.monitor.voice.messages)
+        self.command("run")
+        self.assertTrue(tick()["demo_running"])
+
+    def test_timed_demo_recovers_after_a_late_tick_without_shifting_the_finish(self):
+        tick = self.timed_demo()
+        self.command("run")
+        first = tick(0)
+        later = tick(21.5)
+        run = later["run"]
+        self.assertEqual((run["frame"], run["completed"], run["total"]), (6, 5, 8))
+        self.assertEqual((run["group"], run["groups"], run["group_frame"], run["group_total"]),
+                         (3, 4, 2, 2))
+        self.assertEqual(run["estimated_finish"], first["t"] + 32)
+        self.assertEqual(run["started"], first["t"] + 20)
+        self.assertEqual(tick(11)["run"]["state"], "complete")
+        self.assertEqual(len(self.monitor.voice.messages), 4)
+
+    def test_timed_demo_pausing_alerts_does_not_pause_frames_or_replay_speech(self):
+        tick = self.timed_demo()
+        self.command("run")
+        self.command("pause")
+        for _ in range(32):
+            snapshot = tick()
+        self.assertFalse(snapshot["demo_running"])
+        self.assertEqual((snapshot["run"]["state"], snapshot["run"]["completed"]), ("complete", 8))
+        self.command("pause")
+        tick()
+        self.assertEqual(self.monitor.voice.messages, [])
 
     def test_simulation_never_persists_demo_coordinates_or_auto_resumes(self):
         self.monitor.command("settings", {"ip": self.ip, "lat": 39.5, "lon": -90.2,
