@@ -1,0 +1,57 @@
+# Guida Monitor for macOS
+
+Open [the dashboard on this Mac](http://127.0.0.1:8765/) or double-click **Guida Monitor** in your user Applications folder. This fork uses Dario Pastore’s guiding calculations, ASIAIR event handling, mount model and reports. The Mac service and dashboard run independently from the original Windows application.
+
+## Your first night
+
+1. Connect your Mac to the ASIAIR network. In the ASIAIR app, find the local IPv4 address under Wi-Fi settings. Enter it and select **Start monitoring**. If macOS prompts for Local Network access for Python, allow it. Once saved, the address is filled in automatically.
+2. Check **Guider connected** and **Camera connected**. **Waiting for guiding** is expected until ASIAIR starts sending guide frames. A connection to the imager service does not guarantee that a physical camera or mount is connected.
+3. Choose **Test voice**. Sound comes from your Mac’s selected output. Check its volume and mute state. Use the sliders button in the top right to adjust spoken volume, the RMS threshold, timing, dew checks and idle sleep prevention. The app leaves your system volume unchanged.
+4. For an advance meridian flip warning, enter your site latitude and longitude in **Settings**. North and east are positive. Match the flip delay to your ASIAIR plan. After slewing and centering, choose **Use current pointing**. Clear and set the forecast again if you change targets. This estimate depends on site, pointing and delay. Pier-side monitoring works independently when your mount reports its side.
+5. Close the tab or quit the browser. Stay logged in and leave the Mac powered with the lid open. The display may sleep. **Keep Mac awake** uses an idle-sleep assertion for the active session. It cannot override forced sleep, lid closure, shutdown or lost power.
+6. Return to the dashboard and choose **End session** to stop monitoring, release idle sleep prevention and save the report. **Save report** updates the same report while monitoring continues. View up to 100 recent sessions in **Reports**.
+
+**Try simulator** works offline without any rig. Trigger **Autofocus** or **Change pier side**. The simulator plays real voice alerts when enabled, keeps its own reports and never automatically resumes. End it before starting a live session.
+
+## What is announced
+
+- Autofocus begins, finishes, fails or loses its completion signal.
+- A predicted meridian flip approaches or comes due when a forecast is set. A reported pier-side change is announced as a possible flip or slew. The monitor looks for 30 seconds of continuous guiding samples before announcing recovery. **Mute for flip** pauses guiding alarms for a manually managed flip. It sends no commands to the mount.
+- Guiding error above the configured RMS threshold, star loss, interrupted guiding, potential dew, and connection loss or recovery. With no exposure in progress the lost-star timeout is at least 150 seconds. The stopped-guiding alarm arms after the first guide frame.
+- The app warns if a stream never delivers data for 75 seconds or an established stream goes offline for a minute. It retries until you end the session. **Pause alerts** silences announcements while data collection continues. Ending a plan in ASIAIR does not end the monitor session.
+
+## Installation and service controls
+
+Requires macOS and Python 3.9 or newer. No pip install is necessary. From this checkout, double-click **Install Guida Monitor.command**, or use the commands below in Terminal. Installing again updates the service and can split an active session into two reports. End the session before upgrading when practical.
+
+~~~sh
+python3 -B mac_install.py install
+python3 -B mac_install.py status
+python3 -B mac_install.py stop
+python3 -B mac_install.py start
+python3 -B mac_install.py uninstall
+~~~
+
+The agent runs under your login account. A previously active live session starts a fresh session after a service restart or subsequent login. End the session explicitly if you want to stay idle. **Stop** unloads the agent until you start it again or log in. Uninstall removes the agent, service and shortcut and keeps your reports, configuration and logs.
+
+- The LaunchAgent is stored at ~/Library/LaunchAgents/local.guida.monitor.plist.
+- Settings, guide CSV files and HTML reports are under ~/Library/Application Support/Guida Monitor/data. The logs folder alongside data contains stdout.log and stderr.log.
+- The dashboard listens only on 127.0.0.1. Use it from this Mac. It has no shared network login. Do not expose or forward port 8765 publicly. The monitor reads two ASIAIR streams, asking for guiding state, horizontal position and pier side on port 4400 and receiving imager events with a read-only connection check every eight seconds on port 4700. It never moves the mount or changes ASIAIR settings.
+- If the feeds stay disconnected, check the device IP, Wi-Fi and **System Settings → Privacy & Security → Local Network → Python**. The exact name depends on your Python installation. Firmware and hardware affect which telemetry is available.
+
+## Development
+
+Run the tests with the following command. The tests use simulated feeds and no audible playback.
+
+~~~sh
+python3 -B -m unittest discover -s tests -v
+~~~
+
+For an isolated browser test, run the command below and open [the test dashboard](http://127.0.0.1:18765/). Select **Try simulator**. Test speech is rendered into temporary audio files. Stop with Control-C.
+
+~~~sh
+scratch="$(mktemp -d)"
+python3 -B webmonitor.py --port 18765 --data-dir "$scratch/data" --capture-dir "$scratch/audio"
+~~~
+
+The Mac dashboard is in English. The Windows UI, its Italian and English documentation, and the MIT license remain in this fork. This is an independent adaptation with no affiliation to ZWO.

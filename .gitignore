@@ -20,3 +20,12 @@ desktop.ini
 
 # note per Claude Code (restano sul PC)
 CLAUDE.md
+
+# Local Mac monitor data and silent speech tests
+settings.json
+settings.tmp
+sessions/
+demo/
+*.aiff
+*.aif
+.venv/

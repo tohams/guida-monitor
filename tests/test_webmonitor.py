@@ -1,0 +1,281 @@
+"""Offline service tests. All data stays in a temporary directory."""
+import json
+from pathlib import Path
+import socket
+import tempfile
+import time
+import unittest
+from unittest.mock import MagicMock, Mock, call, patch
+
+import webmonitor as wm
+
+
+class RecordingVoice:
+    """Record the messages that would reach the speaker, without invoking macOS."""
+    def __init__(self, cfg, *, capture_dir=None):
+        self.muted = False
+        self.messages = []
+
+    def di(self, text, sound=None):
+        if not self.muted:
+            self.messages.append((wm.lingua.t(text), sound))
+
+    def status(self):
+        return {"muted": self.muted}
+
+    def close(self):
+        self.muted = True
+
+
+class WebMonitorTests(unittest.TestCase):
+    ip = "192.168.4.11"
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.addCleanup(wm.lingua.imposta, wm.lingua.LINGUA)
+        self.replace(wm.app, "BASE", self.root)
+        self.replace(wm, "MacVoice", RecordingVoice)
+        self.replace(wm.Stream, "start", lambda feed: None)
+        for module, name in [(socket, "create_connection"),
+                             (wm.subprocess, "Popen"),
+                             (wm.app.urllib.request, "urlopen")]:
+            blocked = Mock(side_effect=AssertionError(f"{name} forbidden in offline tests"))
+            self.replace(module, name, blocked)
+            self.addCleanup(blocked.assert_not_called)
+        self.monitor = wm.Monitor(self.root)
+        self.addCleanup(lambda: self.monitor.close())
+        self.monitor.command("settings", {"keep_awake": False})
+
+    def replace(self, module, name, value):
+        p = patch.object(module, name, value)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def start(self, demo=False):
+        result = self.monitor.command("start", {"ip": self.ip, "demo": demo})
+        session = self.monitor.session
+        self.assertEqual(result["id"], session.id)
+        self.assertFalse(session.state.cfg["keep_awake"])
+        return session
+
+    def command(self, name, **kwargs):
+        return self.monitor.command(name, dict(session=self.monitor.session.id, **kwargs))
+
+    def restart(self):
+        self.monitor.close()
+        self.monitor = wm.Monitor(self.root)
+
+    def test_settings_validation_is_atomic_and_local_only(self):
+        for ip in ("10.0.0.1", "172.31.255.5", self.ip, "169.254.33.2"):
+            self.assertEqual(wm.address(" " + ip + " "), ip)
+        for value in ("public.example", "8.8.8.8", "127.0.0.1", "::1", "172.32.0.1",
+                      "192.168.1.999", "192.168.1.1:4400"):
+            with self.subTest(ip=value), self.assertRaises(ValueError):
+                self.monitor.command("start", {"ip": value})
+        self.assertIsNone(self.monitor.session)
+        original = self.monitor.config.read_bytes()
+        for values in ({"volume": 101}, {"voce": 1}, {"lat": float("nan")},
+                       {"soglia": True}, {"flip_min": 2.5}, {"tubo": "other"},
+                       {"lat": 42, "lon": 181}, {"location_set": True, "unknown": 1}):
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                self.monitor.command("settings", values)
+            self.assertEqual(self.monitor.config.read_bytes(), original)
+            self.assertEqual(self.monitor.cfg["lat"], 0)
+        self.assertFalse(self.monitor.config.with_suffix(".tmp").exists())
+
+    def test_stream_handles_fragmented_lines_and_ignores_bad_packets(self):
+        session = self.start()
+        guide, camera = session.feeds
+        incoming = Mock()
+        incoming.recv.side_effect = [
+            b'broken\n[]\n{}\n{"Event":"GuideStep","RADistanceRaw":NaN}\n',
+            b'{"Event":"GuideStep","RADistanceRaw":1e400}\n{"Event":"Guide',
+            socket.timeout(),
+            b'Step","RADistanceRaw":0.7}\r\n{"Event":"GuideStep","SNR":7}\n',
+            b'{"Event":"GuideStep"', b'']
+        guide.read(incoming)
+        polls = [json.loads(call.args[0]) for call in incoming.sendall.call_args_list]
+        self.assertEqual([q["method"] for q in polls], [
+            "get_app_state", "scope_get_horiz_coord", "scope_get_pierside"])
+        self.assertEqual([q["id"] for q in polls], [1, 2, 3])
+        self.assertEqual(session.state.n, 2)
+        self.assertEqual(session.state.frame[0]["ra"], .7)
+        self.assertEqual(session.state.frame[1]["snr"], 7)
+        feed = Mock()
+        feed.recv.side_effect = [b'{"Event":"Temperature","value":-10}\n', b""]
+        camera.read(feed)
+        self.assertEqual(session.state.camera["temp_sensore"], -10)
+        feed.sendall.assert_not_called()
+
+    def test_camera_keepalive_does_not_fake_telemetry(self):
+        session = self.start()
+        feed = Mock()
+        feed.recv.side_effect = [b'{"jsonrpc":"2.0","method":"test_connection","result":"server connected!"}\n', b'']
+        with patch.object(wm.time, "monotonic", side_effect=[0, 9, 12]):
+            session.feeds[1].read(feed)
+        self.assertEqual(json.loads(feed.sendall.call_args.args[0]), {"method":"test_connection", "id":1})
+        self.assertFalse(session.state.connesso_camera)
+        self.assertFalse(session.state.log4700.exists())
+
+    def test_stream_reconnects_after_eof_and_stops_without_retry(self):
+        # Drive the real reconnect loop synchronously, without sockets or sleep.
+        cfg = dict(self.monitor.cfg, ip=self.ip)
+        session = wm.Session(self.root, cfg, self.monitor.voice, False)
+        camera = session.feeds[1]
+        sockets = [MagicMock(), MagicMock()]
+        for conn, temp in zip(sockets, (-12, -8)):
+            conn.__enter__.return_value = conn
+            conn.recv.side_effect = [json.dumps(dict(Event="Temperature", value=temp)).encode()
+                                     + b"\n", b""]
+        waits = []
+
+        def wait_for_retry(seconds):
+            waits.append(seconds)
+            if len(waits) == 1:
+                self.assertIn("camera", session.state.giu)
+                self.assertEqual(session.state.camera, {})
+            else:
+                session.done.set()
+
+        with patch.object(session.done, "wait", wait_for_retry), \
+                patch.object(socket, "create_connection", side_effect=sockets) as connect:
+            camera.run()
+        self.assertEqual(connect.call_args_list, [call((self.ip, 4700), 5)] * 2)
+        self.assertEqual(session.state.wifi["scollegamenti"], 2)
+        self.assertIsNone(camera.conn)
+        for conn in sockets:
+            conn.sendall.assert_not_called()
+            conn.__exit__.assert_called_once()
+
+    def test_star_loss_alarm_recovery_and_autofocus(self):
+        self.monitor.command("settings", {"lost_conferma_s": 5})
+        session = self.start()
+        s, messages = session.state, self.monitor.voice.messages
+        with s.lock:
+            session.ingest("guida", dict(jsonrpc="2.0", method="get_app_state", result="Guiding"))
+            session.ingest("guida", dict(Event="GuideStep"))
+            session.ingest("camera", dict(Event="Exposure", state="start", exp_us=120000000))
+            session.ingest("guida", dict(Event="StarLost"))
+            s.passo()
+            self.assertEqual(s.livello, 1)
+            self.assertFalse(messages)
+            s.lost_da -= 6
+            s.passo()
+            s.passo()
+            self.assertEqual([tone for _, tone in messages], ["sirena"])
+            session.ingest("guida", dict(Event="GuideStep"))
+            self.assertIn("found again", messages[-1][0])
+            self.assertFalse(s.lost)
+            session.ingest("camera", dict(Event="AutoFocus", state="start"))
+            session.ingest("camera", dict(Event="AutoFocus", state="working"))
+            session.ingest("camera", dict(Event="FocuserMove", state="complete"))
+            session.ingest("guida", dict(Event="StarLost"))
+            self.assertIsNotNone(s.af)
+            self.assertFalse(s.lost)
+            session.ingest("camera", dict(Event="AutoFocus", state="complete",
+                                          result={"last_point": [2391, 1.6]}))
+            self.assertIsNone(s.af)
+            self.assertEqual(s.camera["af_hfr"], 1.6)
+            self.assertEqual([m for m, _ in messages if "Autofocus" in m],
+                             ["Autofocus running, alerts paused", "Autofocus finished"])
+            session.ingest("camera", dict(Event="AutoFocus", state="start"))
+            session.ingest("camera", dict(Event="AutoFocus", state="fail"))
+            self.assertEqual(messages[-1][0], "Autofocus failed")
+
+    def test_lost_connections_invalidate_telemetry_and_rebaseline_pier(self):
+        session = self.start()
+        s = session.state
+        with s.lock:
+            for method, result in (("scope_get_pierside", "pier_east"),
+                                   ("scope_get_horiz_coord", [58, 135])):
+                session.ingest("guida", dict(jsonrpc="2.0", method=method, result=result))
+            session.ingest("camera", dict(Event="Temperature", value=-14))
+            s.flip_watch.tick(s, time.time())
+            for key in ("guida", "camera"):
+                session.link(key, False)
+                session.link(key, False)
+                s.giu[key][0] -= 65
+            self.assertEqual(s.wifi["scollegamenti"], 2)
+            self.assertIsNone(s.pier)
+            self.assertIsNone(s.pos_eq())
+            self.assertFalse(s.camera)
+            s.flip_watch.tick(s, time.time())
+            s.passo()
+            self.assertEqual(self.monitor.voice.messages[-1][1], "bip")
+            session.ingest("guida", dict(jsonrpc="2.0", method="scope_get_pierside", result="pier_west"))
+            session.ingest("camera", dict(Event="Temperature", value=-12))
+            s.flip_watch.tick(s, time.time())
+            self.assertIn("restored", self.monitor.voice.messages[-1][0])
+            self.assertFalse(s.giu)
+            self.assertFalse(any(e["tipo"] == "flip" for e in s.eventi))
+            self.assertGreaterEqual(s.wifi["offline_s"], 130)
+
+    def test_live_resume_end_reports_and_stale_commands(self):
+        old = self.start()
+        with self.assertRaises(ValueError):
+            self.start()
+        with self.assertRaises(ValueError):
+            self.monitor.command("settings", {"ip": "10.0.0.15"})
+        with self.assertRaises(ValueError):
+            self.command("focus")
+        self.command("pause")
+        self.assertTrue(self.monitor.voice.muted)
+        self.command("pause")
+        self.assertFalse(self.monitor.voice.muted)
+        self.restart()
+        self.assertTrue(old.done.is_set())
+        self.assertFalse(old.worker.is_alive())
+        current = self.monitor.session
+        self.assertNotEqual(current.id, old.id)
+        self.assertEqual(current.state.cfg["ip"], self.ip)
+        self.assertFalse(current.state.cfg["keep_awake"])
+        with self.assertRaises(ValueError):
+            self.monitor.command("end", {"session": old.id})
+        for i in range(6):
+            current.ingest("guida", dict(Event="GuideStep", RADistanceRaw=i / 10))
+        snap = self.monitor.snapshot(100, 100, old.id)["session"]
+        self.assertEqual(len(snap["frame"]), 6)
+        self.assertTrue(snap["eventi"])
+        self.assertFalse(self.monitor.snapshot(6, 100, current.id)["session"]["frame"])
+        url = self.command("report")["url"]
+        self.assertEqual(self.command("end")["url"], url)
+        self.assertEqual(url, f"/reports/sessions/report_{current.id}.html")
+        self.assertIsNone(self.monitor.session)
+        current.ingest("guida", dict(Event="GuideStep"))
+        self.assertEqual(current.state.n, 6)
+        report = current.dir / Path(url).name
+        self.assertIn("Guiding report", report.read_text(encoding="utf8"))
+        self.assertIn(current.state.csv.name, report.read_text(encoding="utf8"))
+        self.restart()
+        self.assertIsNone(self.monitor.session)
+        self.assertEqual({e["url"] for e in self.monitor.history()},
+                         {url, f"/reports/sessions/report_{old.id}.html"})
+
+    def test_simulation_never_persists_demo_coordinates_or_auto_resumes(self):
+        self.monitor.command("settings", {"ip": self.ip, "lat": 39.5, "lon": -90.2,
+                                          "location_set": True})
+        session = self.start(demo=True)
+        self.assertFalse(session.feeds)
+        with session.state.lock:
+            session.simulate(time.time())
+            self.assertTrue(session.state.n)
+            self.assertFalse(session.state.cfg["ip"])
+            self.command("focus")
+            session.simulate(session.focus_end + .5)
+            self.assertIsNone(session.state.af)
+            self.command("target")
+            self.assertTrue(session.state.oggetto)
+            self.command("target", clear=True)
+            self.assertIsNone(session.state.oggetto)
+        self.restart()
+        self.assertIsNone(self.monitor.session)
+        self.assertEqual(self.monitor.cfg["ip"], self.ip)
+        self.assertEqual(self.monitor.cfg["lat"], 39.5)
+        self.assertEqual(self.monitor.cfg["lon"], -90.2)
+        self.assertTrue(self.monitor.history()[0]["demo"])
+
+
+if __name__ == "__main__":
+    unittest.main()

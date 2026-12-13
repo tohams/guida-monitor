@@ -356,9 +356,10 @@ def grafico_luce(fr):
     Y = lambda v: T + (vmax - max(0, min(vmax, v))) / vmax * H
     o = [f'<svg viewBox="0 0 {W} {T + H + 24}" xmlns="http://www.w3.org/2000/svg">']
     for v in (0, 50, 70, 100):
+        fill = ' fill="#ffb547"' if v == 70 else ''
         col = "#ffb547" if v == 70 else "#2c3650"
         o.append(f'<line x1="{L}" x2="{W - R}" y1="{Y(v):.1f}" y2="{Y(v):.1f}" stroke="{col}" stroke-dasharray="{"6 4" if v == 70 else ""}"/>'
-                 f'<text x="{L - 6}" y="{Y(v) + 4:.1f}" text-anchor="end"{" fill=\"#ffb547\"" if v == 70 else ""}>{v}%</text>')
+                 f'<text x="{L - 6}" y="{Y(v) + 4:.1f}" text-anchor="end"{fill}>{v}%</text>')
     d, prev = "", None
     for t, p in pts:
         d += ("M" if prev is None or t - prev > 300 else "L") + f"{X(t):.1f},{Y(p):.1f} "
@@ -440,6 +441,8 @@ def crea(S, IMG=None):
 
     giud = (_("Ottima", "Excellent"), "#3ddc97") if tot < 0.7 else (_("Buona", "Good"), "#8bd17c") if tot < 1.0 else \
            (_("Discreta", "Fair"), "#ffb547") if tot < soglia else (_("Da migliorare", "Needs work"), "#ff5d5d")
+    if len(buoni) < 5:
+        giud = (_("Dati insufficienti", "Insufficient guiding data"), "#8a94a8")
     rseg = "".join(
         f'<tr><td>{hm(s["da"])}–{hm(s["a"])}</td><td>{dur(s["a"] - s["da"])}</td><td>{s["lato"]}</td>'
         f'<td class="n">{n2(s["ra"])}"</td><td class="n">{n2(s["dec"])}"</td>'
@@ -494,8 +497,8 @@ button{{background:#161c2a;color:#e7ecf5;border:1px solid #26304a;border-radius:
 {animazione(S, fr, rm, t0, t1)}
 <div class="two"><div><h2>{_("Tratti di guida", "Guiding stretches")}</h2><table><tr><th>{_("Orario", "Time")}</th><th>{_("Durata", "Duration")}</th><th>{_("Lato", "Side")}</th><th class="n">RA</th><th class="n">DEC</th><th class="n">Tot</th></tr>{rseg}</table>
 <h2>{_("Pance in DEC — sub da controllare", "DEC drifts — subs to check")}</h2><table><tr><th>{_("Dalle", "From")}</th><th>{_("Durata", "Duration")}</th><th class="n">{_("Spostamento max", "Max shift")}</th><th></th></tr>{rpz}</table>
-<p class="nota">{_("Spostamento = di quanto la stella e' scivolata in DEC (media su 30 s) rispetto al punto di aggancio. Non e' l'RMS: l'RMS misura il tremolio attorno alla media, per questo una pancia lenta lo alza poco anche se sposta la stella di 2\".",
-"Shift = how far the star slid in DEC (30 s average) from the lock position. It is not the RMS: the RMS measures the jitter around the average, which is why a slow drift barely raises it even when it moves the star by 2\".")}</p></div>
+<p class="nota">{_("Spostamento = di quanto la stella e' scivolata in DEC (media su 30 s) rispetto al punto di aggancio. Non e' l'RMS: l'RMS misura il tremolio attorno alla media, per questo una pancia lenta lo alza poco anche se sposta la stella di 2″.",
+"Shift = how far the star slid in DEC (30 s average) from the lock position. It is not the RMS: the RMS measures the jitter around the average, which is why a slow drift barely raises it even when it moves the star by 2″.")}</p></div>
 <div>{stack_html}<h2>{_("Eventi", "Events")}</h2><table>{rev}</table></div></div>
 <h2>{_("Confronto con le altre serate", "Comparison with other nights")}</h2><table><tr><th>{_("Data", "Date")}</th><th>{_("Oggetto", "Target")}</th><th class="n">{_("Durata", "Duration")}</th><th class="n">RA</th><th class="n">DEC</th><th class="n">Tot</th><th class="n">{_("Pance", "Drifts")}</th><th class="n">{_("Sopra soglia", "Above threshold")}</th></tr>{rr}</table>
 <p class="nota">{_("RMS calcolato come l'ASIAIR (deviazione standard), esclusi dither, assestamenti, pause, flip e autofocus. Righe viola sottili nel grafico = dither. Dati:", "RMS computed like the ASIAIR (standard deviation), excluding dithers, settling, pauses, flips and autofocus. Thin purple lines in the graph = dithers. Data:")} {html.escape(Path(S.csv).name)}</p>

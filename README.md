@@ -1,3 +1,7 @@
+> **macOS web edition** · [Install and use Guida Monitor on a Mac](MAC.md) · [Open local dashboard](http://127.0.0.1:8765/)
+>
+> This fork adds background monitoring and Mac voice alerts. The original Windows instructions follow below.
+
 <p align="center">
   <img src="docs/img/banner.png" alt="Guida Monitor" width="100%">
 </p>

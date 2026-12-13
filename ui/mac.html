@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Guida Monitor</title>
+<link rel="icon" href="/icona.png">
+<link rel="stylesheet" href="/mac.css">
+<script defer src="/mount3d.js"></script>
+<script defer src="/mac.js"></script>
+</head>
+<body>
+<header>
+  <div class="wrap top">
+    <div class="brand"><svg width="33" height="33" viewBox="0 0 40 40" fill="none" aria-hidden="true"><circle cx="20" cy="20" r="14" stroke="currentColor" stroke-width="1.8" stroke-dasharray="62 8 12 6" transform="rotate(-25 20 20)"/><path d="M20 8Q21 19 31 20Q21 21 20 32Q19 21 9 20Q19 19 20 8" fill="currentColor"/><circle cx="32" cy="9" r="3" fill="currentColor"/></svg>Guida Monitor</div>
+    <nav><button id="sessionTab" aria-current="page">Session</button><button id="reportsTab">Reports</button></nav>
+    <div class="right"><span class="status" id="service">Connecting</span>
+      <button class="icon" id="night" title="Red night mode" aria-label="Red night mode" aria-pressed="false" data-icon="moon"></button>
+      <button class="icon" id="settingsButton" title="Settings" aria-label="Settings" data-icon="settings"></button>
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <div id="offline" role="alert" hidden>Lost contact with the Mac service. Retrying…</div>
+  <div id="audioWarning" role="alert" hidden></div>
+  <section id="idle" hidden>
+    <div class="intro">
+      <div class="scene"><canvas id="sky" aria-hidden="true"></canvas><canvas id="preview" aria-label="Telescope preview"></canvas></div>
+      <div class="connect">
+        <div class="eyebrow">New session</div>
+        <h1>Connect to ASIAIR</h1>
+        <p>Monitor guiding, autofocus and meridian flips. Your Mac will keep listening even after you close this tab.</p>
+        <form id="startForm">
+          <label for="ip">ASIAIR IP address</label>
+          <div class="address"><span data-icon="wifi"></span><input id="ip" name="ip" type="text" inputmode="decimal" placeholder="e.g. 192.168.1.50" required autocomplete="off" spellcheck="false"></div>
+          <small>Find it in the ASIAIR app’s Wi-Fi settings. Use the same network on your Mac.</small>
+          <div class="row start">
+            <button id="start" type="submit" class="primary">Start monitoring <span data-icon="arrow"></span></button>
+            <button id="demo" type="button"><span data-icon="play"></span>Try simulator</button>
+          </div>
+        </form>
+      </div>
+    </div>
+    <div class="preflight">
+      <div class="check"><span data-icon="voice"></span><div><b>Voice alerts</b><small id="voiceLabel"></small></div><button class="link" id="testVoice">Test voice</button></div>
+      <div class="check"><span data-icon="screen"></span><div><b>Keep Mac awake</b><small>During monitoring only</small></div><button role="switch" aria-label="Keep Mac awake during sessions" id="sleepSwitch"></button></div>
+      <div class="check"><span data-icon="target"></span><div><b>Guiding threshold</b><small id="threshold"></small></div><button class="link" id="editThreshold">Edit</button></div>
+    </div>
+  </section>
+  <section id="live" hidden>
+    <div class="row sessionHead">
+      <div><div class="eyebrow" id="mode"></div><h1 id="monitorState"></h1></div>
+      <div class="row controls"><button id="pause"></button><button id="end" class="danger"><span data-icon="stop"></span>End session</button></div>
+    </div>
+    <div class="row indicators"><span id="guide"></span><span id="camera"></span><span id="power"></span><span id="speech"></span><button class="link" id="activeTest">Test voice</button><time id="duration"></time></div>
+    <div id="connectionHint" hidden></div>
+    <section id="demoPanel" class="row" hidden><b>Simulated data</b><span>Try a spoken event on this Mac.</span><button id="simFocus">Autofocus</button><button id="simFlip">Change pier side</button></section>
+    <div class="livegrid">
+      <article class="plot"><div class="row"><h2>Guiding</h2><div class="row segments" aria-label="Chart range">
+        <button data-minutes="2" aria-pressed="true">2m</button><button data-minutes="5">5m</button><button data-minutes="15">15m</button><button data-minutes="30">30m</button></div></div>
+        <div class="values"><div><small>Total RMS</small><strong id="rms">—</strong></div><div><small class="ra">RA</small><strong id="ra">—</strong></div><div><small class="dec">DEC</small><strong id="dec">—</strong></div><div><small>Alert above</small><strong id="limit">—</strong></div></div>
+        <div class="chart"><canvas id="chart" aria-label="RA and DEC guide errors in arcseconds"></canvas><small id="plotWait" hidden>Waiting for guide frames</small></div>
+        <small id="samples"></small>
+      </article>
+      <article class="rig"><div class="row"><h2>Mount</h2><small id="pier"></small></div>
+        <div id="mountBox"><canvas id="mount" aria-label="Telescope pointing. Drag to rotate the view."></canvas><small id="mountWait">Preview only · Waiting for mount position</small></div>
+        <div class="row"><small id="alt"></small><small id="az"></small><small id="moon"></small></div>
+      </article>
+      <article class="events"><div class="row"><h2>Session events</h2><button id="save" class="link">Save report</button></div>
+        <ol id="timeline" aria-live="polite"></ol>
+      </article>
+      <article class="forecast"><div class="row"><h2>Meridian flip</h2><button class="link" id="manual" title="Suspend guiding alarms while you flip the mount in ASIAIR">Mute for flip</button></div>
+        <div id="flipInfo"></div><button id="target"></button><hr>
+        <div class="row"><small>Camera sensor</small><b id="sensor"></b></div>
+        <div class="row"><small>Cooler power</small><b id="cooler"></b></div>
+        <div class="row"><small>ASIAIR temperature</small><b id="air"></b></div>
+        <div class="row"><small>Wi-Fi signal</small><b id="signal"></b></div>
+      </article>
+    </div>
+  </section>
+  <section id="reports" hidden>
+    <h1>Session reports</h1><p>Saved on this Mac. Open a report to review guiding, mount position and alerts.</p>
+    <article id="history"></article>
+  </section>
+</main>
+<dialog id="settings">
+  <form id="preferences">
+    <div class="row dialogHead"><h2>Settings</h2><button class="icon close" type="button" aria-label="Close settings" data-icon="close"></button></div>
+    <div class="scroll">
+      <h3>Monitoring</h3>
+      <label class="row">Speak alerts on this Mac<input type="checkbox" name="voce" role="switch"></label>
+      <label class="volume">Alert volume <output id="volumeLabel"></output><input type="range" min="5" max="100" step="5" name="volume"></label>
+      <button type="button" id="tryVoice"><span data-icon="voice"></span>Test voice</button>
+      <label class="row">Keep Mac awake during sessions<input type="checkbox" name="keep_awake" role="switch"></label>
+      <small>Leave the lid open, stay logged in and check your audio output. The display can sleep.</small>
+      <hr><h3>Guiding alerts</h3>
+      <div class="fields">
+        <label>RMS limit (arcsec)<input name="soglia" type="number" required min=".1" max="10" step=".01"></label>
+        <label>Time above limit (s)<input name="conferma_s" type="number" required min="0" max="600"></label>
+        <label>Repeat alert (s)<input name="ripeti_s" type="number" required min="10" max="3600"></label>
+        <label>Guide star lost (s)<input name="lost_conferma_s" type="number" required min="5" max="600"></label>
+        <label>Guiding stopped (min)<input name="ferma_avviso_min" type="number" required min="1" max="120"></label>
+      </div>
+      <small>When the camera isn’t exposing, the lost-star warning waits at least 150 seconds to allow for autofocus.</small>
+      <label class="row">Warn about possible dew<input type="checkbox" name="condensa_on" role="switch"></label>
+      <hr><h3>Meridian flip forecast</h3>
+      <small>Enter your observing site in decimal degrees. South and west are negative. These coordinates stay on your Mac.</small>
+      <div class="fields">
+        <label>Latitude<input name="lat" type="number" step="any" min="-90" max="90" placeholder="−90 to 90"></label>
+        <label>Longitude<input name="lon" type="number" step="any" min="-180" max="180" placeholder="−180 to 180"></label>
+        <label>Flip after transit (min)<input type="number" name="flip_min" required min="0" max="60"></label>
+        <label>Warn ahead (min)<input name="avviso_flip_min" type="number" required min="0" max="60"></label>
+      </div>
+      <hr><h3>Mount preview</h3>
+      <div class="fields"><label>Mount<select name="montatura"><option value="skywatcher">Sky-Watcher</option><option value="zwo">ZWO AM3 / AM5</option><option value="celestron">Celestron</option></select></label>
+        <label>Telescope<select name="tubo"><option value="rifrattore">Refractor</option><option value="piccolo">Small refractor</option><option value="newton">Newtonian</option><option value="sct">Schmidt-Cassegrain</option><option value="rc">Ritchey-Chrétien</option></select></label></div>
+    </div>
+    <div class="row dialogFoot"><button type="button" class="close">Cancel</button><button class="primary">Save settings</button></div>
+  </form>
+</dialog>
+<dialog id="finish"><h2>End this session?</h2><p>Monitoring and voice alerts will stop. The session report will be saved on this Mac.</p><div class="row dialogFoot"><button class="close">Cancel</button><button id="confirmEnd" class="primary">End and save</button></div></dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

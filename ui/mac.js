@@ -1,0 +1,310 @@
+"use strict";
+const $ = id => document.getElementById(id);
+const text = (id, value) => { if ($(id).textContent !== value) $(id).textContent = value; };
+const visible = (id, show) => { $(id).hidden = !show; };
+const icons = {
+  moon: "M21 14A9 9 0 0 1 10 3a9.5 9.5 0 1 0 11 11Z",
+  settings: "M4 6h8m4 0h4M4 12h3m4 0h9M4 18h10m4 0h2M16 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M11 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+  wifi: "M2 8Q12 0 22 8M5.5 12Q12 6.8 18.5 12M9 16Q12 13.6 15 16M12 20v-.5",
+  arrow: "M4 12h16M13 5l7 7-7 7", play: "M6 4l13 8-13 8Z",
+  stop: "M5 5h14v14H5Z", close: "M5 5l14 14M19 5 5 19",
+  voice: "M3 9v6h4l6 5V4L7 9ZM16.5 9a5 5 0 0 1 0 6M19.4 5.8a9.5 9.5 0 0 1 0 12.4",
+  screen: "M4 4h16q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM8 21h8M12 17v4",
+  target: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 1v5M12 18v5M1 12h5M18 12h5M12 11v2"
+};
+for (const el of document.querySelectorAll("[data-icon]")) {
+  el.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="' + icons[el.dataset.icon] + '"/></svg>';
+}
+let state, session, frame = 0, eventId = 0, frames = [], events = [], range = 2, reports = false;
+let lastId, lastDraw, loading, toastTimer, settings;
+const view = {yaw: -0.67, pitch: 0.28};
+const fmt = (n, places = 1, unit = '') => Number.isFinite(n) ? n.toFixed(places) + unit : '—';
+const clock = t => new Date(t*1000).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit',second:'2-digit',hour12:false});
+const elapsed = seconds => [seconds/3600, seconds/60%60, seconds%60].map(x => String(Math.floor(x)).padStart(2,'0')).join(':');
+function toast(message) {
+  const el = $('toast');
+  (document.querySelector('dialog[open]') || document.body).append(el);
+  clearTimeout(toastTimer);
+  text('toast',message); el.hidden=false;
+  toastTimer=setTimeout(()=>el.hidden=true,4000);
+}
+
+async function request(url, body) {
+  const res = await fetch(url, {method: body ? 'POST' : 'GET', cache:'no-store',
+    signal:AbortSignal.timeout(12000),
+    ...(body ? {headers:{'Content-Type':'application/json','X-Guida':'1'},body:JSON.stringify(body)} : {})});
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Request failed.');
+  return data;
+}
+async function action(name, data = {}) {
+  try {
+    const result = await request('/api/'+name, name==='settings'?data:{session:session?.id, ...data});
+    if (loading) await loading;
+    await poll();
+    return result;
+  } catch (e) {toast(e.message);return null;}
+}
+function poll() {
+  if (loading) return loading;
+  loading = update().finally(()=>loading=null);
+  return loading;
+}
+async function update() {
+  let data;
+  try {
+    data=await request('/api/state?id='+(lastId || '')+'&f='+frame+'&e='+eventId);
+  } catch(e) {
+    visible('offline',true); $('service').className='status bad'; text('service','Offline');return;
+  }
+  visible('offline',false); $('service').className='status good'; text('service','Mac service online');
+  state=data; session=data.session; settings=data.settings;
+  if (lastId !== session?.id || lastDraw===undefined) {
+    frames=[]; events=[]; frame=0; eventId=0; lastId=session?.id;
+    $('ip').value=settings.ip;
+    $('timeline').replaceChildren();
+    lastDraw=null;
+  }
+  visible('audioWarning',!!data.voice.error);
+  text('audioWarning',data.voice.error ? 'Audio issue · '+data.voice.error : '');
+  if (session) {
+    for (const f of session.frame) if(f.i>=frame){frames.push(f);frame=f.i+1;}
+    frames=frames.filter(f=>session.t-f.t<1810);
+    for (const e of session.eventi) if(e.id>eventId){events.push(e);eventId=e.id;}
+    events=events.slice(-120);
+  }
+  display();
+}
+function display(){
+  visible('idle',!reports && !session);
+  visible('live',!reports && !!session);
+  visible('reports',reports);
+  $('sessionTab').setAttribute('aria-current',reports?'false':'page');
+  $('reportsTab').setAttribute('aria-current',reports?'page':'false');
+  if (reports) return;
+  if (session) { renderSession(); return; }
+  const v=state.voice;
+  text('voiceLabel',settings.voce ? (v.voice || 'Unavailable')+' · '+settings.volume+'%' : 'Off');
+  text('threshold',fmt(settings.soglia,2,'″')+' for '+settings.conferma_s+' s');
+  $('sleepSwitch').setAttribute('aria-checked',String(settings.keep_awake));
+  const key=[settings.tubo,settings.montatura,innerWidth,innerHeight].join();
+  if (key!==lastDraw) {
+    paintSky(); drawMount('preview',{alt:41,az:248,pier:'West'},39);
+    lastDraw=key;
+  }
+}
+async function showHistory() {
+  reports=true;display();
+  const history=$('history');
+  try {
+    const rows=await request('/api/history');
+    history.replaceChildren();
+    if (!rows.length) history.textContent='No reports yet. End a session or choose Save report while monitoring.';
+    for (const row of rows) {
+      const link=document.createElement('a');
+      link.href=row.url; link.target='_blank'; link.rel='noopener';
+      const time=document.createElement('time'), type=document.createElement('small'), go=document.createElement('b');
+      time.textContent=new Date(row.date*1000).toLocaleString();
+      type.textContent=row.demo?'Simulator':'ASIAIR';
+      go.textContent='Open report ↗'; link.append(time,type,go);history.append(link);
+    }
+  } catch (e) {toast(e.message);}
+}
+function indicator(id,label,on){
+  $(id).className=on?'good':'bad';text(id,label);
+}
+const labels={guida:'Guiding',assest:'Settling',pausa:'Alerts paused',flip:'Manual flip',af:'Autofocus',
+  lost:'Guide star lost',calib:'Calibrating',ferma:'Guiding stopped',scollegato:'Connecting to ASIAIR',waiting:'Waiting for guiding'};
+function renderSession(){
+  const s=session, c=s.camera, m=s.mount, v=state.voice, r=s.rms;
+  text('mode',s.demo?'Simulator':'ASIAIR   ·   '+s.cfg.ip);
+  const waiting=!s.n && s.monitor==='ferma';
+  text('monitorState',waiting ? 'Waiting for guiding' : s.monitor==='guida'&&s.livello?'High guiding error':labels[s.monitor] || s.monitor);
+  indicator('guide',s.conn.guida?'Guider connected':'Guider reconnecting',s.conn.guida);
+  indicator('camera',s.conn.camera?'Camera connected':'Camera reconnecting',s.conn.camera);
+  indicator('power',s.awake?'Mac held awake':'Idle sleep allowed',s.awake);
+  const speaking=s.cfg.voce && v.available && !v.muted && !v.error;
+  indicator('speech',speaking?(v.speaking?'Speaking':'Voice alerts on'):'Voice alerts off',speaking);
+  visible('plotWait',!frames.length);
+  visible('connectionHint',s.errors?.length>0);
+  text('connectionHint', 'Check the ASIAIR address, Wi-Fi and Local Network access for Python in System Settings. Retrying automatically.');
+  text('duration',elapsed(Math.max(0,s.t-s.started)));
+  text('pause',s.monitor==='pausa'?'Resume alerts':'Pause alerts');
+  visible('demoPanel',s.demo);
+  $('simFocus').disabled=!!s.af_da;
+  for (const [id, value] of Object.entries({rms:r?.tot,ra:r?.ra,dec:r?.dec,limit:s.soglia}))
+    text(id,fmt(value,2,'″'));
+  $('rms').style.color=r?.tot>s.soglia?'var(--amber)':'var(--mint)';
+  text('samples',r?'RMS over '+r.n+' guide frames · '+s.n.toLocaleString()+' received':s.n?'Waiting for fresh guide frames':'Guiding alarms start after the first guide frame.');
+  text('pier',m.pier ? m.pier+' pier side' : 'Side unknown');
+  visible('mountWait',m.alt==null);
+  $('mount').classList.toggle('idleRig',m.alt==null);
+  drawMount('mount',m,s.cfg.location_set?s.cfg.lat:45);
+  text('alt','Alt '+fmt(m.alt,1,'°'));text('az','Az '+fmt(m.az,1,'°'));
+  text('moon','Moon '+fmt(s.luna.illum*100,0,'%'));
+  text('sensor',fmt(c.temp_sensore,1,' °C'));text('cooler',fmt(c.cooler,0,'%'));
+  text('air',fmt(c.temp_air,1,' °C'));text('signal',fmt(c.wifi,0,' dBm'));
+  text('manual',s.flip?'Exit flip mode':'Mute for flip');
+  $('manual').disabled=s.monitor==='pausa';
+  const loc=s.cfg.location_set;
+  text('flipInfo',s.flip?'Guiding alerts are suspended until the mount changes sides and guiding resumes.':
+    !loc?'Set your location for a forecast. Pier-side alerts work without it.':
+    !s.oggetto?'Use the mount’s current pointing to predict the next flip. Refresh after a target change.':
+    s.oggetto.flip?'Estimated at '+clock(s.oggetto.flip)+' · '+(s.oggetto.flip>s.t?elapsed(s.oggetto.flip-s.t)+' left':'due now'):'Transit passed for this target.');
+  text('target',!loc?'Set location':s.oggetto?'Clear forecast':'Use current pointing');
+  $('target').disabled=!!(loc && !s.oggetto && m.alt==null);
+  if ($('timeline').dataset.rendered !== s.id+':'+eventId) {
+    const items=events.slice().reverse().map(e=>{
+      const li=document.createElement('li'), time=document.createElement('time');
+      time.textContent=clock(e.t); li.dataset.kind=e.tipo;
+      li.append(time,document.createTextNode(e.testo));return li;
+    });
+    $('timeline').replaceChildren(...items);$('timeline').dataset.rendered=s.id+':'+eventId;
+  }
+  plot();
+}
+
+function drawing(id){
+  const el=$(id), dpr=Math.min(devicePixelRatio||1,2);
+  const {width:w,height:h}=el.getBoundingClientRect();
+  el.width=Math.max(1,Math.round(w*dpr)); el.height=Math.max(1,Math.round(h*dpr));
+  const ctx=el.getContext('2d');ctx.scale(dpr,dpr);
+  return [ctx,w,h];
+}
+function paintSky(){
+  const [ctx,w,h]=drawing('sky');
+  let seed=17891;
+  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+  const haze=ctx.createRadialGradient(w*.8,h*.45,0,w*.8,h*.45,w*.46);
+  haze.addColorStop(0,'#184556');haze.addColorStop(.66,'#162c4b');haze.addColorStop(1,'#091225');
+  ctx.fillStyle=haze;ctx.fillRect(0,0,w,h);
+  for(let i=0;i<4700;i++){
+    const x=rand()*w, y=i<2200?rand()*h: h*(1.4-x/w*1.36+(rand()+rand()+rand()-1.5)*.29);
+    const r=Math.pow(rand(),8);
+    ctx.fillStyle='rgba(199,228,255,'+(i<2200?.16+.72*r:.09+.24*r)+')';
+    ctx.beginPath();ctx.arc(x,y,.25+r*(i<2200?1:.5),0,Math.PI*2);ctx.fill();
+    if (i<2200 && r>.96) {
+      ctx.fillStyle='#b8f1ff55';ctx.fillRect(x-.45,y-4,.9,8);ctx.fillRect(x-4,y-.45,8,.9);
+    }
+  }
+  for(let layer=0;layer<4;layer++){
+    ctx.beginPath();ctx.moveTo(0,h);
+    for(let x=0;x<w+2;x++){
+      const y=h*(.75+.064*layer)+h*(.04*Math.sin(x*.012+layer*3)+.025*Math.cos(x*.029+layer)
+        +.015*Math.sin(x*.082+layer*5)+.005*Math.cos(x*.3)+rand()*.006);
+      ctx.lineTo(x,y);
+    }
+    ctx.lineTo(w,h);ctx.fillStyle=['#243f55','#172e42','#102036','#0b1729'][layer];ctx.fill();
+  }
+}
+function drawMount(id,m,lat){
+  const [ctx,w,h]=drawing(id);
+  if (!w || !h) return;
+  const preview=m.alt==null;
+  if (preview) m={alt:41,az:248,pier:'West'};
+  const size=preview?.76:.88;
+  ctx.translate(w*(1-size)/2,h*(preview?.015:.016));ctx.scale(size,size);
+  Montatura3D.disegna(ctx,w,h,{alt:m.alt,az:m.az,pier:m.pier||'West',lat,view,
+    montatura:settings.montatura,tubo:settings.tubo,ovest:'W',colori:{linea:'#516e87',testo:'#a5b8cf',nord:'#ffb499',acc:'#74dbca'}});
+}
+function plot(){
+  const [ctx,w,h]=drawing('chart'), end=session.t, start=end-range*60;
+  const recent=frames.filter(f=>f.t>=start);
+  const max=Math.max(1,...recent.map(f=>Math.max(Math.abs(f.ra),Math.abs(f.dec))));
+  const limit=Math.ceil(max*2)/2, bottom=h-24;
+  const X=t=>38+(w-48)*(t-start)/(end-start), Y=v=>(bottom+8)/2-v/limit*(bottom-8)/2;
+  ctx.font='11px system-ui';ctx.fillStyle='#90a7bd';ctx.textAlign='right';
+  for(const val of [-1,-.5,0,.5,1]){
+    const y=Y(val*limit);
+    ctx.fillText(fmt(val*limit,2),32,y+4);ctx.strokeStyle=val?'#243449':'#415574';
+    ctx.beginPath();ctx.moveTo(38,y);ctx.lineTo(w-10,y);ctx.stroke();
+  }
+  const ticks=w<400?2:4;
+  for(let i=0;i<=ticks;i++){
+    const t=start+(end-start)*i/ticks;
+    ctx.textAlign=i===0?'left':i===ticks?'right':'center';
+    ctx.fillText(new Date(t*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:range<5?'2-digit':undefined,hour12:false}),X(t),h-2);
+  }
+  for (const key of ['ra','dec']){
+    ctx.strokeStyle=key==='ra'?'#70baff':'#c0a3ff';ctx.lineWidth=1.6;ctx.beginPath();
+    let prev=0;
+    for(const f of recent){
+      if(f.t-prev>15)ctx.moveTo(X(f.t),Y(f[key]));else ctx.lineTo(X(f.t),Y(f[key]));
+      prev=f.t;
+    }
+    ctx.stroke();
+  }
+}
+let drag;
+$('mount').onpointerdown=e=>{drag=[e.clientX,e.clientY];$('mount').setPointerCapture(e.pointerId);};
+$('mount').onpointermove=e=>{
+  if(!drag||!session)return;
+  view.yaw+=(e.clientX-drag[0])*.012;
+  view.pitch=Math.max(-1.25,Math.min(1.25,view.pitch+(e.clientY-drag[1])*.012));
+  drag=[e.clientX,e.clientY];drawMount('mount',session.mount,session.cfg.location_set?session.cfg.lat:45);
+};
+$('mount').onlostpointercapture=()=>{drag=null;};
+for(const b of document.querySelectorAll('[data-minutes]')) b.onclick=()=>{
+  range=Number(b.dataset.minutes);
+  for(const option of document.querySelectorAll('[data-minutes]')) option.setAttribute('aria-pressed',String(option===b));
+  plot();
+};
+function showSettings(){
+  if(!settings)return;
+  const f=$('preferences').elements;
+  for(const input of f){
+    if(!input.name)continue;
+    if(input.type==='checkbox')input.checked=settings[input.name];
+    else input.value=['lat','lon'].includes(input.name)&&!settings.location_set?'':settings[input.name];
+  }
+  f.volume.oninput=()=>text('volumeLabel',f.volume.value+'%');f.volume.oninput();
+  $('settings').showModal();document.querySelector('.scroll').scrollTop=0;
+}
+$('preferences').onsubmit=async e=>{
+  e.preventDefault();const data={};
+  for(const input of e.target.elements){
+    if(!input.name)continue;
+    data[input.name]=input.type==='checkbox'?input.checked:input.type==='select-one'?input.value:Number(input.value);
+  }
+  const lat=e.target.elements.lat.value, lon=e.target.elements.lon.value;
+  if(Boolean(lat)!==Boolean(lon))return toast('Enter both coordinates or leave both blank.');
+  data.location_set=Boolean(lat && lon);
+  if(await action('settings',data)){
+    $('settings').close();toast('Settings saved');
+  }
+};
+$('settingsButton').onclick=$('editThreshold').onclick=showSettings;
+for (const button of document.querySelectorAll('.close')) button.onclick=()=>button.closest('dialog').close();
+$('startForm').onsubmit=async e=>{e.preventDefault();await action('start',{ip:$('ip').value.trim()});};
+$('demo').onclick=()=>action('start',{demo:true});
+$('sleepSwitch').onclick=()=>action('settings',{keep_awake:!settings.keep_awake});
+$('activeTest').onclick=$('testVoice').onclick=$('tryVoice').onclick=async e=>{
+  const volume=e.currentTarget.id==='tryVoice'?Number($('preferences').elements.volume.value):settings.volume;
+  if(await action('voice',{volume}))toast('Voice test queued on this Mac');
+};
+$('sessionTab').onclick=()=>{reports=false;lastDraw=null;if(state)display();};
+$('reportsTab').onclick=showHistory;
+$('end').onclick=()=>$('finish').showModal();
+$('confirmEnd').onclick=async()=>{
+  $('confirmEnd').disabled=true;
+  const result=await action('end');
+  $('confirmEnd').disabled=false;$('finish').close();
+  if(result)toast('Session ended. Report saved in Reports.');
+};
+$('save').onclick=async()=>{if(await action('report'))toast('Report saved in Reports');};
+$('simFocus').onclick=()=>action('focus');
+$('simFlip').onclick=()=>action('side');
+$('manual').onclick=()=>action('flip');
+$('pause').onclick=()=>action('pause');
+$('target').onclick=()=>session.cfg.location_set?action('target',{clear:!!session.oggetto}):showSettings();
+function red(on){
+  document.documentElement.classList.toggle('red',on);
+  $('night').setAttribute('aria-pressed',String(on));
+  try{localStorage.guidaRed=String(on);}catch{}
+}
+try{red(localStorage.guidaRed==='true');}catch{}
+$('night').onclick=()=>red(!document.documentElement.classList.contains('red'));
+window.addEventListener('resize',()=>{lastDraw=null;if(state)display();});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll();});
+poll();
+setInterval(()=>{if(!document.hidden)poll();},1000);

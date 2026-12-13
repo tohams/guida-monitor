@@ -1,0 +1,577 @@
+"""Guida Monitor's macOS background service. Browser windows are only clients."""
+import argparse
+import ipaddress
+import json
+import logging
+import math
+import os
+from pathlib import Path
+import random
+import re
+import signal
+import socket
+import subprocess
+import threading
+import time
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+import app
+import astro
+import lingua
+import report
+from flip_watch import FlipWatch
+from mac_voice import MacVoice
+
+UI = Path(__file__).resolve().parent / "ui"
+APP_ID = "guida-monitor-mac"
+DEFAULTS = dict(app.DEFAULT, lingua="en", volume=80, keep_awake=True, location_set=False)
+LIMITS = {
+    "volume": (5, 100), "soglia": (0.1, 10), "conferma_s": (0, 600), "ripeti_s": (10, 3600),
+    "lost_conferma_s": (5, 600), "ferma_avviso_min": (1, 120), "flip_min": (0, 60),
+    "avviso_flip_min": (0, 60), "lat": (-90, 90), "lon": (-180, 180),
+    "condensa_soglia": (10, 99), "condensa_min": (1, 120)
+}
+OPTIONS = {"montatura": ("skywatcher", "celestron", "zwo"),
+           "tubo": ("rifrattore", "piccolo", "newton", "sct", "rc")}
+SWITCHES = {"voce", "condensa_on", "keep_awake", "location_set"}
+KEYS = set(LIMITS) | set(OPTIONS) | SWITCHES | {"ip"}
+NETWORKS = [ipaddress.ip_network(n) for n in
+            ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16")]
+
+
+def address(value):
+    try:
+        ip = ipaddress.IPv4Address(str(value).strip())
+        if any(ip in network for network in NETWORKS):
+            return str(ip)
+    except ValueError:
+        pass
+    raise ValueError("Enter the ASIAIR’s local IPv4 address from its Wi-Fi settings.")
+
+
+def validate(values):
+    if not isinstance(values, dict) or set(values) - KEYS:
+        raise ValueError("Unknown setting.")
+    clean = {}
+    for k, v in values.items():
+        if k in SWITCHES and isinstance(v, bool):
+            clean[k] = v
+        elif k == "ip" and isinstance(v, str):
+            clean[k] = address(v) if v else ""
+        elif k in OPTIONS and v in OPTIONS[k]:
+            clean[k] = v
+        elif k in LIMITS and type(v) in (int, float) and LIMITS[k][0] <= v <= LIMITS[k][1]:
+            if isinstance(DEFAULTS[k], int) and v != int(v):
+                raise ValueError(f"Use a whole number for {k}.")
+            clean[k] = type(DEFAULTS[k])(v)
+        else:
+            raise ValueError(f"Invalid value for {k}.")
+    return clean
+
+
+def atomic_json(path, obj):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(obj, indent=2, allow_nan=False), encoding="utf8")
+    tmp.replace(path)
+
+
+def parse_line(line):
+    def number(raw):
+        val = float(raw)
+        if not math.isfinite(val):
+            raise ValueError("Non-finite value")
+        return val
+    obj = json.loads(line, parse_float=number, parse_constant=number)
+    if not isinstance(obj, dict):
+        raise ValueError("Expected an event")
+    return obj
+
+
+class Stream(threading.Thread):
+    """One cancellable, reconnecting ASIAIR feed per service port."""
+    def __init__(self, session, name, port):
+        super().__init__(daemon=True, name=name)
+        self.run_state, self.port = session, port
+        self.conn = None
+        self.error = ''
+
+    def stop(self):
+        conn = self.conn
+        if conn:
+            try:
+                conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def run(self):
+        session = self.run_state
+        while not session.done.is_set():
+            try:
+                with socket.create_connection((session.state.cfg["ip"], self.port), 5) as conn:
+                    self.conn = conn
+                    conn.settimeout(1)
+                    conn.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+                    self.read(conn)
+            except (OSError, ValueError) as exc:
+                if str(exc) != self.error and not session.done.is_set():
+                    logging.warning("%s connection: %s", self.name, exc)
+                    self.error = str(exc)
+            finally:
+                self.conn = None
+                session.link(self.name, False)
+            session.done.wait(3 if self.port == 4400 else 5)
+
+    def read(self, conn):
+        pending, request_id, next_poll = b"", 0, 0
+        last = time.monotonic()
+        guide = self.name == "guida"
+        heartbeat = last + 8
+        while not self.run_state.done.is_set():
+            now = time.monotonic()
+            if now - last > (20 if guide else 60):
+                return
+            if guide and now >= next_poll:
+                # Identical read-only queries to the desktop client. Never command the rig.
+                for method in ("get_app_state", "scope_get_horiz_coord", "scope_get_pierside"):
+                    request_id += 1
+                    line = json.dumps({"method": method, "id": request_id}) + "\r\n"
+                    conn.sendall(line.encode())
+                next_poll = now + 2.5
+            if not guide and now >= heartbeat:
+                # A passive port 4700 listener gets evicted by some firmware.
+                request_id += 1
+                line = json.dumps({"method": "test_connection", "id": request_id}) + "\r\n"
+                conn.sendall(line.encode())
+                heartbeat = now + 8
+            try:
+                block = conn.recv(65536)
+            except socket.timeout:
+                continue
+            if not block:
+                return
+            pending += block
+            if len(pending) > 2**20:
+                return
+            while b"\n" in pending:
+                raw, pending = pending.split(b"\n", 1)
+                try:
+                    event = parse_line(raw)
+                    # A keepalive reply is not telemetry or proof of a fresh camera feed.
+                    if not guide and "Event" not in event:
+                        continue
+                    if not ("Event" in event or "jsonrpc" in event):
+                        continue
+                    self.run_state.ingest(self.name, event, raw)
+                    self.error = ""
+                    last = time.monotonic()
+                except (ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError, RecursionError):
+                    continue
+
+
+class Session:
+    def __init__(self, root, cfg, voice, demo):
+        self.demo, self.done, self.feeds = demo, threading.Event(), []
+        self.id = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        self.dir = root / ("demo" if demo else "sessions")
+        self.awake = None
+        self.next_replay = self.next_frame = self.focus_end = 0
+        self.side = "West"
+        self.startup_alerted = set()
+        if demo:
+            cfg = dict(cfg, ip="", lat=45., lon=10., location_set=True)
+        self.state = s = app.Stato(cfg, voice, session_path=self.dir / f"sessione_{self.id}.csv")
+        s.replay = []
+        s.flip_watch = FlipWatch()
+        s.voce_controllata = True
+        s.evento("Simulator started" if demo else "Listening for ASIAIR data")
+        if not demo:
+            self.feeds = [Stream(self, "guida", 4400), Stream(self, "camera", 4700)]
+        self.worker = threading.Thread(target=self.loop, name="alerts", daemon=True)
+
+    def start(self):
+        for feed in self.feeds:
+            feed.start()
+        self.worker.start()
+
+    def power(self, enable):
+        if self.awake and self.awake.poll() is not None:
+            self.awake = None
+        if enable and not self.awake:
+            try:
+                self.awake = subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())],
+                                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+            except OSError:
+                logging.exception("Idle sleep assertion unavailable")
+        elif not enable and self.awake:
+            self.awake.terminate()
+            try:
+                self.awake.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self.awake.kill()
+                self.awake.wait()
+            self.awake = None
+
+    def link(self, name, connected):
+        s = self.state
+        with s.lock:
+            key = "connesso_" + name
+            if getattr(s, key) == connected or self.done.is_set():
+                return
+            setattr(s, key, connected)
+            if connected:
+                s.conn_su(name)
+            else:
+                s.conn_giu(name)
+                if name == "guida":
+                    s.pier = s.alt = s.az = None
+                    s.pos_storia.clear()
+                    s.flip_watch.reset_side()
+                    s.app_state = "?"
+                    if s.flip_manuale:
+                        s.flip_manuale.pop("guida_da", None)
+                        s.flip_manuale.pop("lato_cambiato", None)
+                else:
+                    s.camera.clear()
+
+    def ingest(self, name, event, raw=b""):
+        s = self.state
+        with s.lock:
+            if self.done.is_set():
+                return
+            self.link(name, True)
+            if name == "guida":
+                if event.get("method") == "scope_get_pierside":
+                    side = str(event.get("result")).lower()
+                    if "east" not in side and "west" not in side:
+                        return
+                s.da_guida(event)
+            else:
+                s.da_camera(event, raw or json.dumps(event).encode())
+
+    def simulate(self, now):
+        """Exercise the real event handlers without network access or telescope control."""
+        if self.focus_end and now >= self.focus_end:
+            self.ingest("camera", dict(Event="AutoFocus", state="complete"))
+            self.focus_end = 0
+        if now < self.next_frame:
+            return
+        self.next_frame = now + 1
+        for method, result in (("get_app_state", "Guiding"), ("scope_get_pierside", self.side),
+                               ("scope_get_horiz_coord", [52 + 0.003 * self.state.n % 12, 180.2])):
+            self.ingest("guida", dict(jsonrpc="2.0", method=method, result=result))
+        self.ingest("guida", dict(Event="GuideStep", RADistanceRaw=random.gauss(0, .39),
+                                 DECDistanceRaw=random.gauss(0, .28), SNR=35, StarMass=1600))
+        for event in [dict(Event="PiStatus", temp=32.5), dict(Event="Station", sig_lev=-56),
+                      dict(Event="Temperature", value=-10), dict(Event="CoolerPower", value=48)]:
+            self.ingest("camera", event)
+
+    def loop(self):
+        s = self.state
+        while not self.done.is_set():
+            try:
+                with s.lock:
+                    now = time.time()
+                    self.power(s.cfg["keep_awake"])
+                    if self.demo:
+                        self.simulate(now)
+                    if not s.pausa and now - s.inizio >= 75:
+                        missing = [key for key, first in s.mai_collegato.items()
+                                   if first and key not in self.startup_alerted]
+                        if missing:
+                            self.startup_alerted.update(missing)
+                            what = " and ".join("guiding" if k == "guida" else k for k in missing)
+                            warning = f"No {what} data yet. Check the ASIAIR connection."
+                            s.evento(warning, "warn")
+                            s.voce.di(warning, "bip")
+                    s.flip_watch.tick(s, now)
+                    s.passo()
+                    if s.pier and s.alt is not None and now >= self.next_replay:
+                        pos = s.pos_eq()
+                        s.replay.append((now, pos["ha"], pos["dec"], s.pier))
+                        self.next_replay = now + 10
+            except Exception:
+                logging.exception("Monitor tick failed")
+                s.evento("A monitoring update failed. Check the service log.", "err")
+            self.done.wait(1)
+
+    def snapshot(self, frame, event):
+        s = self.state
+        with s.lock:
+            data = s.snapshot(frame, event)
+            data.pop("notte", None)
+            data["errors"] = [feed.error for feed in self.feeds if feed.error]
+            data.update(id=self.id, started=s.inizio, demo=self.demo,
+                        awake=bool(self.awake and self.awake.poll() is None))
+            return data
+
+    def save_report(self):
+        with self.state.lock:
+            path = report.crea(self.state)
+        return f"/reports/{self.dir.name}/{path.name}"
+
+    def stop(self):
+        self.done.set()
+        for feed in self.feeds:
+            feed.stop()
+        self.worker.join(timeout=3)
+        with self.state.lock:
+            self.power(False)
+            self.state.voce.muted = True
+            self.state.evento("Session ended")
+            return self.save_report()
+
+
+class Monitor:
+    def __init__(self, root, capture=None):
+        self.root = Path(root).resolve()
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        app.BASE = self.root
+        self.lock = threading.RLock()
+        self.config = self.root / "settings.json"
+        self.cfg = dict(DEFAULTS)
+        self.session = None
+        saved = json.loads(self.config.read_text()) if self.config.exists() else {}
+        self.cfg.update(validate(saved.get("settings", {})))
+        lingua.imposta("en")
+        self.voice = MacVoice(self.cfg, capture_dir=capture)
+        if saved.get("resume") and self.cfg["ip"]:
+            self.start(False, self.cfg["ip"])
+
+    def persist(self, resume):
+        atomic_json(self.config, {"settings": {k: self.cfg[k] for k in sorted(KEYS)}, "resume": resume})
+
+    def start(self, demo, ip):
+        if self.session:
+            raise ValueError("End the current session first.")
+        if not demo:
+            self.cfg["ip"] = address(ip)
+        session = Session(self.root, self.cfg, self.voice, demo)
+        self.persist(not demo)
+        self.session = session
+        self.voice.muted = not self.cfg["voce"]
+        session.start()
+        return {"id": session.id}
+
+    def snapshot(self, frame, event, current):
+        with self.lock:
+            result = dict(settings={k: self.cfg[k] for k in KEYS}, voice=self.voice.status(), session=None)
+            if self.session:
+                if current != self.session.id:
+                    frame = event = 0
+                result["session"] = self.session.snapshot(frame, event)
+            return result
+
+    def configure(self, data):
+        clean = validate(data)
+        session = self.session
+        if session and "ip" in clean and clean["ip"] != self.cfg["ip"]:
+            raise ValueError("End the current session before changing devices.")
+        with session.state.lock if session else self.lock:
+            self.cfg.update(clean)
+            if session:
+                s = session.state
+                if session.demo:
+                    s.cfg.update({k: v for k, v in clean.items() if k not in ("lat", "lon", "ip", "location_set")})
+                if not s.cfg["location_set"]:
+                    s.oggetto = None
+                s.notte = None
+            self.voice.muted = not self.cfg["voce"] or bool(session and session.state.pausa)
+            self.persist(bool(session and not session.demo))
+
+    def command(self, action, args):
+        with self.lock:
+            if action == "start":
+                return self.start(args.get("demo") is True, args.get("ip", ""))
+            if action == "settings":
+                self.configure(args)
+                return {}
+            if action == "voice":
+                volume = validate({"volume": args.get("volume", self.cfg["volume"])})["volume"]
+                if not self.voice.test(volume):
+                    raise ValueError(self.voice.status()["error"] or "Could not queue the voice test.")
+                return {}
+            session = self.session
+            if not session or args.get("session") != session.id:
+                raise ValueError("Session changed. Refresh the dashboard.")
+            s = session.state
+            if action == "end":
+                self.persist(False)
+                self.session = None
+                return {"url": session.stop()}
+            if action == "report":
+                return {"url": session.save_report()}
+            with s.lock:
+                if action == "pause":
+                    s.pausa = not s.pausa
+                    self.voice.muted = s.pausa or not s.cfg["voce"]
+                    s.evento("Alerts paused" if s.pausa else "Alerts resumed", "pausa" if s.pausa else "ok")
+                elif action == "flip":
+                    s.comando("flip", None)
+                elif action == "target":
+                    if args.get("clear"):
+                        s.oggetto = None
+                    else:
+                        if not s.cfg["location_set"]:
+                            raise ValueError("Save your observing location in Settings first.")
+                        if s.alt is None or not s.connesso_guida:
+                            raise ValueError("Waiting for the mount position.")
+                        pos = s.pos_eq()
+                        s.oggetto = dict(nome="Mount position", ra=pos["ra"], dec=pos["dec"])
+                    s.notte = s.flip_avvisato = None
+                    s.evento("Flip forecast cleared" if not s.oggetto else "Flip forecast set from the current pointing")
+                elif action == "focus" and session.demo:
+                    session.ingest("camera", dict(Event="AutoFocus", state="start"))
+                    session.focus_end = time.time() + 7
+                elif action == "side" and session.demo:
+                    session.side = "East" if session.side == "West" else "West"
+                else:
+                    raise ValueError("Unknown command.")
+            return {}
+
+    def history(self):
+        files = [path for folder in ("sessions", "demo")
+                 for path in (self.root / folder).glob("report_*.html")]
+        return [{"url": f"/reports/{f.parent.name}/{f.name}", "demo": f.parent.name == "demo",
+                 "date": datetime.strptime(f.stem, "report_%Y%m%d_%H%M%S_%f").timestamp()}
+                for f in sorted(files, key=lambda p: p.name, reverse=True)[:100]
+                if re.fullmatch(r"report_\d{8}_\d{6}_\d{6}", f.stem)]
+
+    def close(self):
+        with self.lock:
+            try:
+                if self.session:
+                    self.session.stop()
+            finally:
+                self.voice.close()
+
+
+class LocalHTTP(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, port):
+        super().__init__(("127.0.0.1", port), Handler)
+        self.hosts = {f"{h}:{self.server_port}" for h in ("127.0.0.1", "localhost")}
+
+    def get_request(self):
+        client, addr = super().get_request()
+        client.settimeout(8)
+        return client, addr
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "Guida"
+    sys_version = ""
+    assets = {
+        "/": ("mac.html", "text/html; charset=utf-8"),
+        "/mac.css": ("mac.css", "text/css; charset=utf-8"),
+        "/mac.js": ("mac.js", "text/javascript; charset=utf-8"),
+        "/mount3d.js": ("mount3d.js", "text/javascript; charset=utf-8"),
+        "/icona.png": ("icona.png", "image/png")
+    }
+
+    def log_message(self, *args):
+        pass
+
+    def send_bytes(self, body, mime, code=200, is_report=False):
+        self.send_response(code)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        csp = ("default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; "
+               "style-src 'self' 'unsafe-inline'; img-src 'self' data:; ")
+        if is_report:
+            csp += "sandbox allow-scripts; script-src 'unsafe-inline'"
+        else:
+            csp += "connect-src 'self'; script-src 'self'"
+        self.send_header("Content-Security-Policy", csp)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def json(self, data, code=200):
+        self.send_bytes(json.dumps(data, allow_nan=False).encode(), "application/json", code)
+
+    def allowed(self):
+        host = self.headers.get("Host", "")
+        origin = self.headers.get("Origin", "http://" + host)
+        if self.command == "GET" and self.path == "/" and self.headers.get("Sec-Fetch-Mode") == "navigate":
+            return host in self.server.hosts
+        return (host in self.server.hosts and origin == "http://" + host and
+                self.headers.get("Sec-Fetch-Site") in (None, "none", "same-origin"))
+
+    def do_GET(self):
+        self.request_api(False)
+
+    def do_POST(self):
+        self.request_api(True)
+
+    def request_api(self, post):
+        try:
+            if not self.allowed():
+                return self.json({"error": "Use the local dashboard."}, 403)
+            parsed = urlsplit(self.path)
+            path, monitor = parsed.path, self.server.monitor
+            if post:
+                # Same-origin JS must set a custom header. No cross-origin preflight support.
+                if self.headers.get("X-Guida") != "1" or self.headers.get_content_type() != "application/json":
+                    return self.json({"error": "Use the local dashboard."}, 403)
+                length = int(self.headers.get("Content-Length", "0"))
+                if length not in range(2, 8193) or not re.fullmatch(r"/api/[a-z]+", path):
+                    raise ValueError("Invalid request.")
+                return self.json(monitor.command(path[5:], parse_line(self.rfile.read(length))))
+            if path in self.assets:
+                file, mime = self.assets[path]
+                return self.send_bytes((UI / file).read_bytes(), mime)
+            if path == "/api/health":
+                return self.json({"app": APP_ID, "active": bool(monitor.session)})
+            if path == "/api/state":
+                query = parse_qs(parsed.query, max_num_fields=5)
+                return self.json(monitor.snapshot(int(query.get("f", [0])[0]), int(query.get("e", [0])[0]),
+                                                  query.get("id", [""])[0]))
+            if path == "/api/history":
+                return self.json(monitor.history())
+            if re.fullmatch(r"/reports/(sessions|demo)/report_\d{8}_\d{6}_\d{6}\.html", path):
+                file = monitor.root / path[len("/reports/"):]
+                if file.is_file() and file.resolve().is_relative_to(monitor.root):
+                    return self.send_bytes(file.read_bytes(), "text/html; charset=utf-8", is_report=True)
+            self.json({"error": "Not found."}, 404)
+        except (BrokenPipeError, ConnectionResetError, socket.timeout):
+            pass
+        except (ValueError, TypeError, UnicodeError, OverflowError, RecursionError) as exc:
+            self.json({"error": str(exc)[:180]}, 400)
+        except Exception:
+            logging.exception("Dashboard request failed")
+            self.json({"error": "Operation failed. Check the service log."}, 500)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-dir", type=Path,
+                        default=Path.home() / "Library/Application Support/Guida Monitor/data")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--capture-dir", type=Path, help="Silent testing only. Render speech to files.")
+    args = parser.parse_args()
+    os.umask(0o077)
+    logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s")
+    with LocalHTTP(args.port) as server:
+        server.monitor = Monitor(args.data_dir, args.capture_dir)
+
+        def shutdown(*_):
+            threading.Thread(target=server.shutdown, daemon=True).start()
+
+        signal.signal(signal.SIGTERM, shutdown)
+        signal.signal(signal.SIGINT, shutdown)
+        print(f"Guida Monitor ready at http://127.0.0.1:{server.server_port}/", flush=True)
+        try:
+            server.serve_forever(poll_interval=.25)
+        finally:
+            server.monitor.close()
+
+
+if __name__ == "__main__":
+    main()

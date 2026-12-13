@@ -338,7 +338,7 @@ class Camera(threading.Thread):
 
 # ------------------------------------------------------------------ stato e logica
 class Stato:
-    def __init__(self, cfg, voce):
+    def __init__(self, cfg, voce, *, session_path=None):
         self.cfg, self.voce = cfg, voce
         self.lock = threading.RLock()
         self.connesso_guida = self.connesso_camera = False
@@ -378,8 +378,8 @@ class Stato:
         self.notte = None
         self.notte_t = 0
         self.livello = 0
-        DATI_DIR.mkdir(exist_ok=True)
-        self.csv = DATI_DIR / time.strftime("sessione_%Y%m%d_%H%M%S.csv")
+        self.csv = session_path or DATI_DIR / time.strftime("sessione_%Y%m%d_%H%M%S.csv")
+        self.csv.parent.mkdir(exist_ok=True)
         self.tutti_eventi = []
         self.inizio = time.time()
         self.csv.write_text("ora;ra;dec;ra_ms;ra_dir;dec_ms;dec_dir;snr;settle;dither;stato;ts;lato;monitor;massa\n",
@@ -411,7 +411,8 @@ class Stato:
                 elif m == "scope_get_pierside" and r:
                     p = "West" if "west" in r.lower() else "East" if "east" in r.lower() else r
                     if self.pier and p != self.pier:
-                        self.evento(f"Lato della montatura cambiato: {self.pier} -> {p} (flip)", "flip")
+                        if not hasattr(self, "flip_watch") or self.flip_manuale is not None:
+                            self.evento(f"Lato della montatura cambiato: {self.pier} -> {p} (flip)", "flip")
                         if self.flip_manuale is not None:
                             self.flip_manuale["lato_cambiato"] = now
                     self.pier = p
@@ -722,6 +723,8 @@ class Stato:
             if now - self.calib_da < 900:   # i passi di calibrazione non sono frame di guida
                 return "calib"
             self.calib_da = None
+        if not self.n and hasattr(self, "flip_watch"):
+            return "waiting"
         if now - self.ultimo_frame > 15:
             return "ferma"
         return "guida"
@@ -788,7 +791,11 @@ class Stato:
         if fm is not None:
             pronto = (fm.get("lato_cambiato") and self.app_state == "Guiding"
                       and now - self.ultimo_frame < 10 and now - fm["inizio"] > 20)
-            if pronto and not fm.get("guida_da"):
+            if not (pronto and self.connesso_guida and not self.lost and not self.af
+                    and self.pier and self.pier != fm.get("lato_iniziale") and self.frame
+                    and not self.frame[-1]["settle"] and not self.frame[-1]["dither"]):
+                fm.pop("guida_da", None)
+            elif not fm.get("guida_da"):
                 fm["guida_da"] = now
             if fm.get("guida_da") and now - fm["guida_da"] > 30:
                 self.flip_manuale = None
@@ -800,7 +807,7 @@ class Stato:
                 self.evento("Modalita' flip chiusa dopo 30 minuti", "warn")
             return
 
-        if st in ("pausa", "af", "calib", "assest", "scollegato"):
+        if st in ("pausa", "af", "calib", "assest", "scollegato", "waiting"):
             self.sopra_da = None
             self.lost_da = None
             self.livello = 0
@@ -811,8 +818,10 @@ class Stato:
                 self.af = None
                 self.lost = False
                 self.assest_fino = now + 90
-                self.evento("Autofocus terminato", "ok")
-                self.voce.di("Fine messa a fuoco automatica", "ding")
+                notice = ("Autofocus status unknown. Check the camera." if lingua.en()
+                          else "Stato autofocus sconosciuto. Controlla la camera.")
+                self.evento(notice, "warn")
+                self.voce.di(notice, "bip")
             return
 
         if st == "lost":
