@@ -130,7 +130,7 @@ Vuoi solo dare un'occhiata? Fai doppio clic su **`Prova con il simulatore.bat`**
 | **Voce** | Sintesi vocale di Windows, nella lingua del programma |
 | **Internet** | Facoltativo: per cercare gli oggetti per nome, l'immagine di riferimento e il controllo aggiornamenti |
 
-**Provato con:** ASI585MC Air (ASIAIR integrato) · Sky-Watcher HEQ5 Pro · Askar 103APO · guida OAG con ASI220MM Air. Se lo provi su un altro setup, fammi sapere com'è andata nelle [segnalazioni](../../issues) o nelle [discussioni](../../discussions).
+**Provato con:** ASI585MC Air (ASIAIR integrato) · Sky-Watcher HEQ5 Pro · Askar 103APO · guida OAG con ASI220MM Air. Se lo provi su un altro setup, fammi sapere com'è andata nelle [segnalazioni](https://github.com/dariop96/guida-monitor/issues).
 
 ## Compilare dal codice
 
