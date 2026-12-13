@@ -13,6 +13,14 @@ Open [the dashboard on this Mac](http://127.0.0.1:8765/) or double-click **Guida
 
 **Try simulator** works offline without any rig. Trigger **Autofocus** or **Change pier side**. The simulator plays real voice alerts when enabled, keeps its own reports and never automatically resumes. End it before starting a live session.
 
+## Pointing and Moon angle
+
+The **Mount** card follows the telescope. Drag to rotate the view, or use the expand button for a closer look. **Reset view** only changes the viewing angle. Pick the equipment in **Settings → Mount preview**. Options include the William Optics CAT 91 WIFD in three finishes, Pier Mount 90 and ZWO AM5 with an optional single black 5 kg counterweight centered on the bar. The model is illustrative and cannot predict clearance.
+
+The dashboard uses current right ascension, declination and local sidereal time with your saved latitude or the latitude reported by the mount. If unavailable, it falls back to horizontal coordinates. At +90° declination it shows the north celestial pole with the counterweight down. Rotation about the polar axis is indeterminate at the pole. The site reported by the device does not change your saved preferences.
+
+**Moon lit** is the illuminated percentage. **Moon angle** is the estimated angular distance from the telescope’s current pointing to the center of the Moon, from 0° to 180°. It is calculated locally, including parallax at sea level and ignoring atmospheric refraction. It works without a flip forecast. A dash means the monitor lacks fresh pointing or site data. If the device only provides altitude and azimuth, enter your site in Settings.
+
 ## What is announced
 
 - Autofocus begins, finishes, fails or loses its completion signal.
@@ -36,7 +44,7 @@ The agent runs under your login account. A previously active live session starts
 
 - The LaunchAgent is stored at ~/Library/LaunchAgents/local.guida.monitor.plist.
 - Settings, guide CSV files and HTML reports are under ~/Library/Application Support/Guida Monitor/data. The logs folder alongside data contains stdout.log and stderr.log.
-- The dashboard listens only on 127.0.0.1. Use it from this Mac. It has no shared network login. Do not expose or forward port 8765 publicly. The monitor reads two ASIAIR streams, asking for guiding state, horizontal position and pier side on port 4400 and receiving imager events with a read-only connection check every eight seconds on port 4700. It never moves the mount or changes ASIAIR settings.
+- The dashboard listens only on 127.0.0.1. Use it from this Mac. It has no shared network login. Do not expose or forward port 8765 publicly. The monitor reads two ASIAIR streams, asking for guiding state, mount location, equatorial and horizontal coordinates and pier side on port 4400 and receiving imager events with a read-only connection check every eight seconds on port 4700. It never moves the mount or changes ASIAIR settings.
 - If the feeds stay disconnected, check the device IP, Wi-Fi and **System Settings → Privacy & Security → Local Network → Python**. The exact name depends on your Python installation. Firmware and hardware affect which telemetry is available.
 
 ## Development

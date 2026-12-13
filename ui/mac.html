@@ -63,9 +63,15 @@
         <div class="chart"><canvas id="chart" aria-label="RA and DEC guide errors in arcseconds"></canvas><small id="plotWait" hidden>Waiting for guide frames</small></div>
         <small id="samples"></small>
       </article>
-      <article class="rig"><div class="row"><h2>Mount</h2><small id="pier"></small></div>
+      <article class="rig"><div class="row"><h2>Mount</h2><small id="pier"></small>
+        <button class="icon" id="expandMount" title="Expand mount view" aria-label="Expand mount view" data-icon="expand"></button></div>
         <div id="mountBox"><canvas id="mount" aria-label="Telescope pointing. Drag to rotate the view."></canvas><small id="mountWait">Preview only · Waiting for mount position</small></div>
-        <div class="row"><small id="alt"></small><small id="az"></small><small id="moon"></small></div>
+        <div class="pointing">
+          <div><small>Altitude</small><b id="alt"></b></div>
+          <div><small>Azimuth</small><b id="az"></b></div>
+          <div title="Illuminated fraction of the Moon"><small>Moon lit</small><b id="moon"></b></div>
+          <div id="moonInfo"><small>Moon angle</small><b id="moonAngle"></b></div>
+        </div>
       </article>
       <article class="events"><div class="row"><h2>Session events</h2><button id="save" class="link">Save report</button></div>
         <ol id="timeline" aria-live="polite"></ol>
@@ -84,6 +90,14 @@
     <article id="history"></article>
   </section>
 </main>
+<dialog id="rigView" aria-labelledby="rigTitle">
+  <div class="row dialogHead">
+    <div><h2 id="rigTitle">Mount</h2><small id="rigDetails"></small></div>
+    <button class="icon close" aria-label="Close mount view" data-icon="close"></button>
+  </div>
+  <canvas id="rigCanvas" aria-label="Telescope pointing. Drag to rotate the view."></canvas>
+  <div class="row dialogFoot"><small id="rigStatus"></small><button class="link" id="resetView">Reset view</button></div>
+</dialog>
 <dialog id="settings">
   <form id="preferences">
     <div class="row dialogHead"><h2>Settings</h2><button class="icon close" type="button" aria-label="Close settings" data-icon="close"></button></div>
@@ -113,8 +127,32 @@
         <label>Warn ahead (min)<input name="avviso_flip_min" type="number" required min="0" max="60"></label>
       </div>
       <hr><h3>Mount preview</h3>
-      <div class="fields"><label>Mount<select name="montatura"><option value="skywatcher">Sky-Watcher</option><option value="zwo">ZWO AM3 / AM5</option><option value="celestron">Celestron</option></select></label>
-        <label>Telescope<select name="tubo"><option value="rifrattore">Refractor</option><option value="piccolo">Small refractor</option><option value="newton">Newtonian</option><option value="sct">Schmidt-Cassegrain</option><option value="rc">Ritchey-Chrétien</option></select></label></div>
+      <div class="fields equipment">
+        <label>Mount<select name="montatura">
+          <option value="skywatcher">Sky-Watcher</option>
+          <option value="am5">ZWO AM5</option>
+          <option value="zwo">ZWO AM3 / AM5 (generic)</option>
+          <option value="celestron">Celestron</option>
+        </select></label>
+        <label>Telescope<select name="tubo">
+          <option value="rifrattore">Refractor</option>
+          <option value="piccolo">Small refractor</option>
+          <option value="cat91">WO CAT 91 WIFD · Black / red</option>
+          <option value="cat91red">WO CAT 91 WIFD · Solid red</option>
+          <option value="cat91grey">WO CAT 91 WIFD · Grey</option>
+          <option value="newton">Newtonian</option>
+          <option value="sct">Schmidt-Cassegrain</option>
+          <option value="rc">Ritchey-Chrétien</option>
+        </select></label>
+        <label>Support<select name="support">
+          <option value="tripod">Tripod</option>
+          <option value="pier90">WO Pier Mount 90</option>
+        </select></label>
+        <label id="counterweightField" hidden>Counterweight<select name="counterweight">
+          <option value="none">None</option>
+          <option value="black5">5 kg · Black</option>
+        </select></label>
+      </div>
     </div>
     <div class="row dialogFoot"><button type="button" class="close">Cancel</button><button class="primary">Save settings</button></div>
   </form>

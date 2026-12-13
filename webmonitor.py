@@ -26,15 +26,20 @@ from mac_voice import MacVoice
 
 UI = Path(__file__).resolve().parent / "ui"
 APP_ID = "guida-monitor-mac"
-DEFAULTS = dict(app.DEFAULT, lingua="en", volume=80, keep_awake=True, location_set=False)
+DEFAULTS = dict(app.DEFAULT, lingua="en", volume=80, keep_awake=True, location_set=False,
+                support="tripod", counterweight="none")
 LIMITS = {
     "volume": (5, 100), "soglia": (0.1, 10), "conferma_s": (0, 600), "ripeti_s": (10, 3600),
     "lost_conferma_s": (5, 600), "ferma_avviso_min": (1, 120), "flip_min": (0, 60),
     "avviso_flip_min": (0, 60), "lat": (-90, 90), "lon": (-180, 180),
     "condensa_soglia": (10, 99), "condensa_min": (1, 120)
 }
-OPTIONS = {"montatura": ("skywatcher", "celestron", "zwo"),
-           "tubo": ("rifrattore", "piccolo", "newton", "sct", "rc")}
+OPTIONS = {
+    "montatura": ("skywatcher", "celestron", "zwo", "am5"),
+    "tubo": ("rifrattore", "piccolo", "newton", "sct", "rc", "cat91", "cat91red", "cat91grey"),
+    "support": ("tripod", "pier90"),
+    "counterweight": ("none", "black5"),
+}
 SWITCHES = {"voce", "condensa_on", "keep_awake", "location_set"}
 KEYS = set(LIMITS) | set(OPTIONS) | SWITCHES | {"ip"}
 NETWORKS = [ipaddress.ip_network(n) for n in
@@ -128,13 +133,18 @@ class Stream(threading.Thread):
         last = time.monotonic()
         guide = self.name == "guida"
         heartbeat = last + 8
+        next_location = 0
         while not self.run_state.done.is_set():
             now = time.monotonic()
             if now - last > (20 if guide else 60):
                 return
             if guide and now >= next_poll:
-                # Identical read-only queries to the desktop client. Never command the rig.
-                for method in ("get_app_state", "scope_get_horiz_coord", "scope_get_pierside"):
+                # Read-only queries. Prefer RA/Dec with the mount's sidereal time.
+                methods = ["get_app_state", "scope_get_ra_dec", "scope_get_horiz_coord", "scope_get_pierside"]
+                if now >= next_location:
+                    methods.insert(0, "scope_get_location")
+                    next_location = now + 60
+                for method in methods:
                     request_id += 1
                     line = json.dumps({"method": method, "id": request_id}) + "\r\n"
                     conn.sendall(line.encode())
@@ -170,6 +180,82 @@ class Stream(threading.Thread):
                     continue
 
 
+class MountState(app.Stato):
+    """Use live equatorial coordinates when available. Keep fallback data separate."""
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.reset_mount()
+
+    def reset_mount(self):
+        self.pier = self.alt = self.az = None
+        self.pos_storia.clear()
+        self.scope_lat = self.eq = self.horizontal = self.projected = None
+        self.eq_time = self.horizontal_time = 0
+
+    @property
+    def mount_lat(self):
+        return self.cfg["lat"] if self.cfg["location_set"] else self.scope_lat
+
+    @property
+    def pole(self):
+        dec = self.projected["dec"] if self.projected else 0
+        if abs(dec) >= 89.999:
+            return "north" if dec > 0 else "south"
+        return None
+
+    def da_guida(self, event):
+        method = event.get("method")
+        if method not in ("scope_get_location", "scope_get_ra_dec", "scope_get_horiz_coord"):
+            return super().da_guida(event)
+        result = event.get("result")
+        count = 3 if method == "scope_get_ra_dec" else 2
+        if (not isinstance(result, list) or len(result) < count or
+                not all(type(v) in (float, int) and math.isfinite(v) for v in result[:count])):
+            return
+        now = time.monotonic()
+        if method == "scope_get_location":
+            if not -90 <= result[0] <= 90:
+                return
+            self.scope_lat = result[0]  # Use latitude for the mount without changing personal settings.
+        elif method == "scope_get_ra_dec":
+            ra, dec, lst = result[:3]
+            if not (0 <= ra <= 24 and -90 <= dec <= 90 and 0 <= lst <= 24):
+                return
+            self.eq = dict(ra=ra * 15 % 360, dec=dec, ha=astro.wrap180((lst - ra) * 15))
+            self.eq_time = now
+        else:
+            alt, az = result[:2]
+            if not (-90 <= alt <= 90 and -360 <= az <= 360):
+                return
+            self.horizontal = (alt, az % 360)
+            self.horizontal_time = now
+        self.resolve_mount()
+
+    def resolve_mount(self):
+        now = time.monotonic()
+        lat = self.mount_lat
+        if self.eq and now - self.eq_time < 10 and lat is not None:
+            self.projected = self.eq
+            alt, az = astro.hadec_to_altaz(self.eq["ha"], self.eq["dec"], lat)
+        elif self.horizontal and now - self.horizontal_time < 10:
+            self.projected = None
+            alt, az = self.horizontal
+        else:
+            self.alt = self.az = self.projected = None
+            self.pos_storia.clear()
+            return
+        if self.alt != alt or self.az != az or not self.pos_storia or time.time() - self.pos_storia[-1][0] > 2:
+            self.pos_storia.append((time.time(), alt, az))
+        self.alt, self.az = alt, az
+
+    def pos_eq(self):
+        if self.projected:
+            return dict(self.projected)
+        if self.alt is None or not self.cfg["location_set"]:
+            return None
+        return super().pos_eq()
+
+
 class Session:
     def __init__(self, root, cfg, voice, demo):
         self.demo, self.done, self.feeds = demo, threading.Event(), []
@@ -181,7 +267,7 @@ class Session:
         self.startup_alerted = set()
         if demo:
             cfg = dict(cfg, ip="", lat=45., lon=10., location_set=True)
-        self.state = s = app.Stato(cfg, voice, session_path=self.dir / f"sessione_{self.id}.csv")
+        self.state = s = MountState(cfg, voice, session_path=self.dir / f"sessione_{self.id}.csv")
         s.replay = []
         s.flip_watch = FlipWatch()
         s.voce_controllata = True
@@ -225,8 +311,7 @@ class Session:
             else:
                 s.conn_giu(name)
                 if name == "guida":
-                    s.pier = s.alt = s.az = None
-                    s.pos_storia.clear()
+                    s.reset_mount()
                     s.flip_watch.reset_side()
                     s.app_state = "?"
                     if s.flip_manuale:
@@ -245,6 +330,7 @@ class Session:
                 if event.get("method") == "scope_get_pierside":
                     side = str(event.get("result")).lower()
                     if "east" not in side and "west" not in side:
+                        s.pier = None
                         return
                 s.da_guida(event)
             else:
@@ -285,12 +371,15 @@ class Session:
                             warning = f"No {what} data yet. Check the ASIAIR connection."
                             s.evento(warning, "warn")
                             s.voce.di(warning, "bip")
+                    s.resolve_mount()
                     s.flip_watch.tick(s, now)
                     s.passo()
                     if s.pier and s.alt is not None and now >= self.next_replay:
                         pos = s.pos_eq()
-                        s.replay.append((now, pos["ha"], pos["dec"], s.pier))
-                        self.next_replay = now + 10
+                        if pos:
+                            # The standalone report consumes hour angle in hours.
+                            s.replay.append((now, pos["ha"] / 15, pos["dec"], s.pier))
+                            self.next_replay = now + 10
             except Exception:
                 logging.exception("Monitor tick failed")
                 s.evento("A monitoring update failed. Check the service log.", "err")
@@ -299,8 +388,20 @@ class Session:
     def snapshot(self, frame, event):
         s = self.state
         with s.lock:
+            s.resolve_mount()  # Expire old coordinates even between monitoring ticks.
             data = s.snapshot(frame, event)
             data.pop("notte", None)
+            data["mount"].update(latitude=s.mount_lat, pole=s.pole,
+                                 source="equatorial" if s.projected else "horizontal" if s.alt is not None else None)
+            mount, moon = data["mount"], data["luna"]
+            moon["separation_deg"] = None
+            if s.connesso_guida and s.mount_lat is not None and "ra" in mount:
+                # HA + RA recovers the mount's local sidereal angle. The
+                # horizontal fallback is usable only with a configured site.
+                lst = (mount["ra"] + mount["ha"]) % 360
+                ra, dec, _ = astro.moon_radec(data["t"], lat=s.mount_lat, lst=lst)
+                moon["separation_deg"] = astro.separation_deg(mount["ra"], mount["dec"], ra, dec)
+                moon["alt"], _ = astro.hadec_to_altaz(lst - ra, dec, s.mount_lat)
             data["errors"] = [feed.error for feed in self.feeds if feed.error]
             data.update(id=self.id, started=s.inizio, demo=self.demo,
                         awake=bool(self.awake and self.awake.poll() is None))
@@ -377,6 +478,7 @@ class Monitor:
                 if not s.cfg["location_set"]:
                     s.oggetto = None
                 s.notte = None
+                s.resolve_mount()
             self.voice.muted = not self.cfg["voce"] or bool(session and session.state.pausa)
             self.persist(bool(session and not session.demo))
 
@@ -418,6 +520,8 @@ class Monitor:
                         if s.alt is None or not s.connesso_guida:
                             raise ValueError("Waiting for the mount position.")
                         pos = s.pos_eq()
+                        if pos is None or abs(pos["dec"]) >= 89.999:
+                            raise ValueError("Point at an imaging target before setting a flip forecast.")
                         s.oggetto = dict(nome="Mount position", ra=pos["ra"], dec=pos["dec"])
                     s.notte = s.flip_avvisato = None
                     s.evento("Flip forecast cleared" if not s.oggetto else "Flip forecast set from the current pointing")

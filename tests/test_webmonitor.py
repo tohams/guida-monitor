@@ -98,8 +98,8 @@ class WebMonitorTests(unittest.TestCase):
         guide.read(incoming)
         polls = [json.loads(call.args[0]) for call in incoming.sendall.call_args_list]
         self.assertEqual([q["method"] for q in polls], [
-            "get_app_state", "scope_get_horiz_coord", "scope_get_pierside"])
-        self.assertEqual([q["id"] for q in polls], [1, 2, 3])
+            "scope_get_location", "get_app_state", "scope_get_ra_dec", "scope_get_horiz_coord", "scope_get_pierside"])
+        self.assertEqual([q["id"] for q in polls], [1, 2, 3, 4, 5])
         self.assertEqual(session.state.n, 2)
         self.assertEqual(session.state.frame[0]["ra"], .7)
         self.assertEqual(session.state.frame[1]["snr"], 7)

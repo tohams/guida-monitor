@@ -3,6 +3,7 @@ const $ = id => document.getElementById(id);
 const text = (id, value) => { if ($(id).textContent !== value) $(id).textContent = value; };
 const visible = (id, show) => { $(id).hidden = !show; };
 const icons = {
+  expand: "M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6",
   moon: "M21 14A9 9 0 0 1 10 3a9.5 9.5 0 1 0 11 11Z",
   settings: "M4 6h8m4 0h4M4 12h3m4 0h9M4 18h10m4 0h2M16 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M11 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
   wifi: "M2 8Q12 0 22 8M5.5 12Q12 6.8 18.5 12M9 16Q12 13.6 15 16M12 20v-.5",
@@ -17,7 +18,8 @@ for (const el of document.querySelectorAll("[data-icon]")) {
 }
 let state, session, frame = 0, eventId = 0, frames = [], events = [], range = 2, reports = false;
 let lastId, lastDraw, loading, toastTimer, settings;
-const view = {yaw: -0.67, pitch: 0.28};
+const initialView = {yaw: -1.00, pitch: 0.23};
+const view = {...initialView};
 const fmt = (n, places = 1, unit = '') => Number.isFinite(n) ? n.toFixed(places) + unit : '—';
 const clock = t => new Date(t*1000).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit',second:'2-digit',hour12:false});
 const elapsed = seconds => [seconds/3600, seconds/60%60, seconds%60].map(x => String(Math.floor(x)).padStart(2,'0')).join(':');
@@ -81,15 +83,16 @@ function display(){
   visible('reports',reports);
   $('sessionTab').setAttribute('aria-current',reports?'false':'page');
   $('reportsTab').setAttribute('aria-current',reports?'page':'false');
+  if (!session && $('rigView').open) $('rigView').close();
   if (reports) return;
   if (session) { renderSession(); return; }
   const v=state.voice;
   text('voiceLabel',settings.voce ? (v.voice || 'Unavailable')+' · '+settings.volume+'%' : 'Off');
   text('threshold',fmt(settings.soglia,2,'″')+' for '+settings.conferma_s+' s');
   $('sleepSwitch').setAttribute('aria-checked',String(settings.keep_awake));
-  const key=[settings.tubo,settings.montatura,innerWidth,innerHeight].join();
+  const key=[settings.tubo,settings.montatura,settings.support,settings.counterweight,innerWidth,innerHeight].join();
   if (key!==lastDraw) {
-    paintSky(); drawMount('preview',{alt:41,az:248,pier:'West'},39);
+    paintSky(); drawMount('preview',{alt:45,az:0},45);
     lastDraw=key;
   }
 }
@@ -136,12 +139,20 @@ function renderSession(){
     text(id,fmt(value,2,'″'));
   $('rms').style.color=r?.tot>s.soglia?'var(--amber)':'var(--mint)';
   text('samples',r?'RMS over '+r.n+' guide frames · '+s.n.toLocaleString()+' received':s.n?'Waiting for fresh guide frames':'Guiding alarms start after the first guide frame.');
-  text('pier',m.pier ? m.pier+' pier side' : 'Side unknown');
+  const poleLabel = m.pole==='north'?'North celestial pole':m.pole==='south'?'South celestial pole':'';
+  text('pier',poleLabel || (m.pier ? m.pier+' pier side' : 'Side unknown'));
+  $('mount').setAttribute('aria-label',(poleLabel || 'Telescope pointing')+'. Drag to rotate the view.');
   visible('mountWait',m.alt==null);
   $('mount').classList.toggle('idleRig',m.alt==null);
-  drawMount('mount',m,s.cfg.location_set?s.cfg.lat:45);
-  text('alt','Alt '+fmt(m.alt,1,'°'));text('az','Az '+fmt(m.az,1,'°'));
-  text('moon','Moon '+fmt(s.luna.illum*100,0,'%'));
+  text('alt',fmt(m.alt,1,'°'));
+  const bearing=m.az==null?'':['N','NE','E','SE','S','SW','W','NW'][Math.round(m.az/45)%8];
+  text('az',fmt(m.az,1,'°')+(bearing?' '+bearing:''));
+  text('moon',fmt(s.luna.illum*100,0,'%'));
+  text('moonAngle',fmt(s.luna.separation_deg,1,'°'));
+  $('moonInfo').title=Number.isFinite(s.luna.separation_deg)
+    ? 'Angle from the current telescope pointing to the center of the Moon'
+    : 'Waiting for current telescope coordinates and observing site';
+  renderMount();
   text('sensor',fmt(c.temp_sensore,1,' °C'));text('cooler',fmt(c.cooler,0,'%'));
   text('air',fmt(c.temp_air,1,' °C'));text('signal',fmt(c.wifi,0,' dBm'));
   text('manual',s.flip?'Exit flip mode':'Mute for flip');
@@ -149,10 +160,11 @@ function renderSession(){
   const loc=s.cfg.location_set;
   text('flipInfo',s.flip?'Guiding alerts are suspended until the mount changes sides and guiding resumes.':
     !loc?'Set your location for a forecast. Pier-side alerts work without it.':
+    !s.oggetto && m.pole?'Point at an imaging target before setting a flip forecast.':
     !s.oggetto?'Use the mount’s current pointing to predict the next flip. Refresh after a target change.':
     s.oggetto.flip?'Estimated at '+clock(s.oggetto.flip)+' · '+(s.oggetto.flip>s.t?elapsed(s.oggetto.flip-s.t)+' left':'due now'):'Transit passed for this target.');
   text('target',!loc?'Set location':s.oggetto?'Clear forecast':'Use current pointing');
-  $('target').disabled=!!(loc && !s.oggetto && m.alt==null);
+  $('target').disabled=!!(loc && !s.oggetto && (m.alt==null || m.pole));
   if ($('timeline').dataset.rendered !== s.id+':'+eventId) {
     const items=events.slice().reverse().map(e=>{
       const li=document.createElement('li'), time=document.createElement('time');
@@ -197,15 +209,32 @@ function paintSky(){
     ctx.lineTo(w,h);ctx.fillStyle=['#243f55','#172e42','#102036','#0b1729'][layer];ctx.fill();
   }
 }
+function renderMount(){
+  if(!session)return;
+  const m=session.mount, expanded=$('rigView').open;
+  if (expanded) {
+    const label=name=>$('preferences').elements[name].querySelector('option[value="'+settings[name]+'"]').textContent;
+    const gear=[label('tubo'),label('montatura'),label('support')];
+    if(settings.montatura==='am5' && settings.counterweight==='black5')gear.push('5 kg black counterweight');
+    text('rigDetails',gear.join('  ·  '));
+    text('rigTitle',m.pole?$('pier').textContent:'Mount');
+    text('rigStatus',m.alt==null?'Preview only · Waiting for mount position':
+      'Alt '+$('alt').textContent+'   ·   Az '+$('az').textContent+'   ·   Moon angle '+$('moonAngle').textContent);
+  }
+  drawMount(expanded?'rigCanvas':'mount',m,m.latitude ?? (session.cfg.location_set?session.cfg.lat:45));
+}
 function drawMount(id,m,lat){
+  const el=$(id), preview=m.alt==null, {width,height}=el.getBoundingClientRect();
+  if (!width || !height) return;
+  const key=[width,height,devicePixelRatio,m.alt,m.az,m.pier,lat,view.yaw,view.pitch,
+    settings.montatura,settings.tubo,settings.support,settings.counterweight].join();
+  if (el.dataset.drawn===key) return;
   const [ctx,w,h]=drawing(id);
-  if (!w || !h) return;
-  const preview=m.alt==null;
-  if (preview) m={alt:41,az:248,pier:'West'};
-  const size=preview?.76:.88;
-  ctx.translate(w*(1-size)/2,h*(preview?.015:.016));ctx.scale(size,size);
-  Montatura3D.disegna(ctx,w,h,{alt:m.alt,az:m.az,pier:m.pier||'West',lat,view,
-    montatura:settings.montatura,tubo:settings.tubo,ovest:'W',colori:{linea:'#516e87',testo:'#a5b8cf',nord:'#ffb499',acc:'#74dbca'}});
+  if (preview) m={alt:lat,az:0};
+  Montatura3D.disegna(ctx,w,preview?h-32:h,{alt:m.alt,az:m.az,pier:m.pier||'West',lat,view,
+    montatura:settings.montatura,tubo:settings.tubo,support:settings.support,counterweight:settings.counterweight,
+    ovest:'W',colori:{linea:'#405976',testo:'#a5b8cf',nord:'#ffb499',acc:'#74dbca'}});
+  el.dataset.drawn=key;
 }
 function plot(){
   const [ctx,w,h]=drawing('chart'), end=session.t, start=end-range*60;
@@ -235,15 +264,21 @@ function plot(){
     ctx.stroke();
   }
 }
-let drag;
-$('mount').onpointerdown=e=>{drag=[e.clientX,e.clientY];$('mount').setPointerCapture(e.pointerId);};
-$('mount').onpointermove=e=>{
-  if(!drag||!session)return;
-  view.yaw+=(e.clientX-drag[0])*.012;
-  view.pitch=Math.max(-1.25,Math.min(1.25,view.pitch+(e.clientY-drag[1])*.012));
-  drag=[e.clientX,e.clientY];drawMount('mount',session.mount,session.cfg.location_set?session.cfg.lat:45);
-};
-$('mount').onlostpointercapture=()=>{drag=null;};
+$('expandMount').onclick=()=>{$('rigView').showModal();renderMount();};
+$('rigView').onclose=renderMount;
+$('resetView').onclick=()=>{Object.assign(view,initialView);renderMount();};
+for (const canvas of [$('mount'),$('rigCanvas')]) {
+  let drag, pending;
+  canvas.onpointerdown=e=>{drag=[e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId);};
+  canvas.onpointermove=e=>{
+    if(!drag||!session||!canvas.hasPointerCapture(e.pointerId))return;
+    view.yaw+=(e.clientX-drag[0])*.012;
+    view.pitch=Math.max(-1.25,Math.min(1.25,view.pitch+(e.clientY-drag[1])*.012));
+    drag=[e.clientX,e.clientY];
+    if (!pending) pending=requestAnimationFrame(()=>{pending=null;renderMount();});
+  };
+  canvas.onlostpointercapture=()=>{drag=null;};
+}
 for(const b of document.querySelectorAll('[data-minutes]')) b.onclick=()=>{
   range=Number(b.dataset.minutes);
   for(const option of document.querySelectorAll('[data-minutes]')) option.setAttribute('aria-pressed',String(option===b));
@@ -258,6 +293,8 @@ function showSettings(){
     else input.value=['lat','lon'].includes(input.name)&&!settings.location_set?'':settings[input.name];
   }
   f.volume.oninput=()=>text('volumeLabel',f.volume.value+'%');f.volume.oninput();
+  f.montatura.onchange=()=>visible('counterweightField',f.montatura.value==='am5');
+  f.montatura.onchange();
   $('settings').showModal();document.querySelector('.scroll').scrollTop=0;
 }
 $('preferences').onsubmit=async e=>{

@@ -93,10 +93,27 @@ article{padding:22px 24px;border-radius:15px}
 .ra:before,.dec:before{background:var(--blue);border-radius:2px;margin-right:7px}
 .dec:before{background:var(--purple)}
 .chart{height:188px;margin-bottom:10px}
-.rig{display:flex;flex-direction:column}
-#mountBox{flex:1;position:relative;min-height:285px;background:radial-gradient(ellipse closest-side,#1935529c,transparent)}
-#mount{position:absolute;cursor:grab;touch-action:none}
-#mountWait{position:absolute;inset:0;display:grid;place-items:center}
+.rig{display:flex;flex-direction:column;container-type:inline-size}
+#pier{margin-left:auto}
+#expandMount{width:28px;height:28px;margin-right:-5px}
+#mountBox{flex:1;position:relative;min-height:280px}
+#mountBox,#rigCanvas{background:radial-gradient(ellipse closest-side,#254866a8,transparent)}
+#mount{position:absolute}
+#mount,#rigCanvas{cursor:grab;touch-action:none}
+#mount:active,#rigCanvas:active{cursor:grabbing}
+#mountWait{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
+.pointing{display:flex;justify-content:space-between;gap:6px;white-space:nowrap}
+.pointing small{font-size:12px}
+.pointing b{display:block;font-size:15px;font-weight:550}
+.pointing>div:last-child{text-align:right}
+@container (width < 296px){
+  .pointing{display:grid;grid-template-columns:1fr 1fr}
+  .pointing>div:nth-child(even){text-align:right}
+}
+#rigView{width:min(850px,96vw);background:var(--panel)}
+#rigCanvas{height:min(69vh,740px)}
+#rigView .dialogFoot{justify-content:space-between;padding-block:10px}
+.fields.equipment{grid-template-columns:1fr}
 .forecast>.row:not(:first-child){padding:4px 0;font-size:14px}
 #flipInfo{font-size:14px;color:#b3c6d8;margin:10px 0 14px}
 #target{padding:8px 14px;font-size:13px}

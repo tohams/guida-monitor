@@ -242,7 +242,8 @@ function disegna(){
   const x = cv.getContext('2d'); x.setTransform(dpr,0,0,dpr,0,0); const w = r.width, h = r.height; x.clearRect(0,0,w,h);
   const k = D[i]; const [alt, az] = altaz(k[1], k[2]);
   const freccia = (k[6]||k[8]) ? [k[6]?(k[7]==='W'?'← W ':'E → ')+k[6]+'ms':'', k[8]?(k[9]==='N'?'↑ N ':'↓ S ')+k[8]+'ms':''].filter(Boolean).join('   ') : '';
-  Montatura3D.disegna(x, w, h, {alt, az, pier: k[3] ? 'West' : 'East', lat: ANIM_LAT, view, freccia, montatura: ANIM_MONT, tubo: ANIM_TUBO, ovest: EN ? 'W' : 'O'});
+  Montatura3D.disegna(x, w, h, {alt, az, pier: k[3] ? 'West' : 'East', lat: ANIM_LAT, view, freccia,
+      montatura: ANIM_MONT, tubo: ANIM_TUBO, support: ANIM_SUPPORT, counterweight: ANIM_WEIGHT, ovest: EN ? 'W' : 'O'});
   // pannello
   $('aOra').textContent = hm(k[0]); $('aLato').textContent = k[3] ? (EN ? 'West (before the flip)' : 'Ovest (prima del flip)') : (EN ? 'East (after the flip)' : 'Est (dopo il flip)');
   $('aHa').textContent = (k[1]<0?'−':'+') + Math.floor(Math.abs(k[1])) + 'h ' + String(Math.round(Math.abs(k[1])%1*60)).padStart(2,'0') + 'm';
@@ -290,10 +291,15 @@ def animazione(S, fr, rm, t0, t1):
         dati.append([round(t), round(ha, 4), round(dec, 2), 1 if pier == "West" else 0,
                      round(r[1], 3) if r else None, round(r[2], 3) if r else None,
                      f.get("ram", 0), f.get("rad", ""), f.get("decm", 0), f.get("decd", "")])
-    js = (ANIM_JS.replace("ANIM_DATI", json.dumps(dati)).replace("ANIM_LAT", str(S.cfg.get("lat") or 45.0))
+    replay_lat = getattr(S, "mount_lat", S.cfg.get("lat"))
+    mount = S.cfg.get("montatura", "skywatcher")
+    weight = S.cfg.get("counterweight", "none") if mount == "am5" else "none"
+    js = (ANIM_JS.replace("ANIM_DATI", json.dumps(dati)).replace("ANIM_LAT", str(45.0 if replay_lat is None else replay_lat))
           .replace("ANIM_T0", str(t0)).replace("ANIM_T1", str(t1 + 1)).replace("ANIM_SOGLIA", str(S.cfg["soglia"]))
-          .replace("ANIM_MONT", json.dumps(S.cfg.get("montatura", "skywatcher")))
+          .replace("ANIM_MONT", json.dumps(mount))
           .replace("ANIM_TUBO", json.dumps(S.cfg.get("tubo", "rifrattore")))
+          .replace("ANIM_SUPPORT", json.dumps(S.cfg.get("support", "tripod")))
+          .replace("ANIM_WEIGHT", json.dumps(weight))
           .replace("ANIM_EN", "true" if lingua.en() else "false"))
     m3d = (Path(__file__).resolve().parent / "ui" / "mount3d.js").read_text(encoding="utf-8")
     return f"""<h2>{_("La montatura durante la notte", "The mount during the night")}</h2>
