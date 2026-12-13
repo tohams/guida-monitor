@@ -18,7 +18,7 @@ LABEL = "local.guida.monitor"
 PORT = 8765
 URL = f"http://127.0.0.1:{PORT}/"
 RUNTIME = ("webmonitor.py", "app.py", "capture.py", "flip_watch.py", "mac_voice.py", "astro.py",
-           "report.py", "simulatore.py", "lingua.py", "tray.py", "LICENSE")
+           "report.py", "run_eta.py", "simulatore.py", "lingua.py", "tray.py", "LICENSE")
 WEB_ASSETS = ("mac.html", "mac.css", "mac.js", "mount3d.js")
 SOURCE = Path(__file__).resolve().parent
 MARKER = ".guida-monitor-service"

@@ -85,8 +85,12 @@ input::placeholder{color:#8196ad}
 #runPanel{margin-bottom:16px;padding-block:18px;background:linear-gradient(105deg,#10232c,var(--panel) 46%);border-color:#29434c}
 .runHead{justify-content:flex-start;gap:10px}
 #runMode{font-size:12px;color:var(--mint);border-radius:6px;background:#7ce3c613;padding:2px 8px;font-weight:600}
-#captureState{margin-left:auto;font-size:13px;font-weight:550;color:var(--mint);text-align:right}
+#captureState{font-size:13px;font-weight:550;color:var(--mint);text-align:right}
 #captureState[data-alert=true]{color:var(--amber)}
+#runFinish{margin-left:auto;display:flex;align-items:baseline;gap:8px;color:var(--muted);font-size:13px;flex-wrap:wrap}
+#finishTime{font-size:16px;font-weight:600;color:var(--text)}
+#runLeft{border-left:1px solid #35465b;padding-left:9px;line-height:1.1}
+#runDetails{overflow-wrap:anywhere}
 #runBody{display:grid;grid-template-columns:minmax(150px,.8fr) repeat(2,minmax(0,1fr));gap:clamp(20px,4vw,56px);margin-top:15px;align-items:center}
 #runBody.simple{grid-template-columns:1fr 2fr}
 #runBody b,#shotTime{font-size:14px;font-weight:560}
@@ -106,6 +110,8 @@ input::placeholder{color:#8196ad}
   #runBody.simple>div:last-child{grid-column:1/-1}
 }
 @media(max-width:570px){
+  #runFinish{width:100%;margin:3px 0 0}
+  #captureState{margin-left:auto}
   #runBody,#runBody.simple{grid-template-columns:minmax(0,1fr)}
   #runBody progress{margin:8px 0 5px}
   #runBody strong{font-size:17px}

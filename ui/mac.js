@@ -133,10 +133,29 @@ function progress(id,value,total) {
   $(id).max=total;
   $(id).value=Math.max(0,Math.min(total,value));
 }
+function renderFinish(run,now) {
+  const end=run.estimated_finish;
+  const show=Number.isFinite(end) && end>now;
+  visible('runFinish',show);
+  if (!show) return;
+  const date=new Date(Math.round(end/60)*60000);
+  const today=new Date(now*1000), tomorrow=new Date(today);
+  tomorrow.setDate(today.getDate()+1);
+  const day=date.toDateString()===today.toDateString()?'':date.toDateString()===tomorrow.toDateString()
+    ?'Tomorrow ':date.toLocaleDateString([], {month:'short',day:'numeric'})+' ';
+  text('finishTime',day+date.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}));
+  $('finishTime').dateTime=date.toISOString();
+  const minutes=Math.ceil((end-now)/60);
+  const left=minutes>=60?Math.floor(minutes/60)+'h '+(minutes%60)+'m':minutes+'m';
+  text('runLeft',left+' left in run');
+  $('runFinish').title='Estimated end of all '+run.total+' frames at '+run.duration+' s per exposure'
+    +(run.frame_gap!=null?', including typical gaps of '+fmt(run.frame_gap,1,' s'):'')+'. Times are local.';
+}
 function renderRun(s) {
   const r=s.run;
   visible('runPanel',!!r);
   if(!r)return;
+  renderFinish(r,s.t);
   const finished=['complete','stopped','failed'].includes(r.state);
   const exposing=r.state==='exposing' && Number.isFinite(r.started);
   const seconds=exposing?Math.max(0,s.t-r.started):null;
@@ -150,7 +169,8 @@ function renderRun(s) {
   text('runTarget',r.target || kind || '—');
   $('runTarget').title=r.target || '';
   text('runDetails',[r.target && kind,r.gain!=null?'Gain '+r.gain:'',
-    r.filter_position!=null?'Filter pos. '+r.filter_position:''].filter(Boolean).join(' · '));
+    r.filter_name?'Filter '+r.filter_name:r.filter_position!=null?'Filter —':''].filter(Boolean).join(' · '));
+  $('runDetails').title=r.filter_name?'':r.filter_position!=null?'Waiting for the camera to identify the filter':'';
   const withFrames=!!(r.total || r.frame || r.completed!=null);
   visible('frameInfo',withFrames);
   $('runBody').classList.toggle('simple',!withFrames);

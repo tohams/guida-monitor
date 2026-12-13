@@ -15,7 +15,9 @@ Open [the dashboard on this Mac](http://127.0.0.1:8765/) or double-click **Guida
 
 ## Current run
 
-The **Current run** panel appears when the ASIAIR sends capture events. It shows the target, frame type, gain, reported filter wheel position, completed frames, current group and an exposure countdown when available. The filter position is the raw value from the device. A run can be active while the guider is looping. Guiding alerts and the guiding graph still depend on guide frames.
+The **Current run** panel appears when the ASIAIR sends capture events. It shows the target, frame type, gain, filter, completed frames, current group and exposure countdown. The monitor reads filter labels from camera events or a recognized filter tag in the saved image filename. O, S and H appear as OIII, SII and Ha. L, R, G and B keep their labels. With only a wheel position available, the name can take until the first image saves to appear. A run can be active while the guider is looping. Guiding alerts and the guiding graph still depend on guide frames.
+
+**Est. finish** is a local time for the entire run. The estimate uses the current exposure length for all remaining frames and the median of up to seven recent gaps between consecutive exposures. It updates as the pace changes. Future pauses, filter changes, autofocus, meridian flips and different exposure lengths can change the finish time. Paused, finished or stalled runs have no estimate.
 
 The countdown uses the exposure start and duration. Only camera events advance the completed count. **Sequence** means the device has not yet identified the capture mode. A new connection during an exposure may have to wait for the next frame. During a quick Mac service restart the panel can resume an unexpired exposure from the same device, marked **Estimated** until fresh camera data arrives. A camera disconnect clears progress. The panel is read-only and adds no voice alerts.
 
