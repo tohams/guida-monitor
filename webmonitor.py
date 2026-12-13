@@ -32,6 +32,23 @@ SPOKEN_FILTERS = {"OIII": "oxygen three", "Ha": "hydrogen alpha", "SII": "sulfur
 DEMO_FILTERS = ("L", "OIII", "Ha", "SII")
 DEMO_PER_FILTER = 2
 DEMO_SECONDS = 4
+
+
+def demo_schedule():
+    """One minute including the pauses between groups. Durations are in seconds."""
+    for group in range(len(DEMO_FILTERS)):
+        if group == len(DEMO_FILTERS) // 2:
+            yield "flip", 4
+            yield "settling", 3
+        if group:
+            yield "filter", 3
+            yield "autofocus", 4
+        for _ in range(DEMO_PER_FILTER):
+            yield "exposing", DEMO_SECONDS
+
+
+DEMO_SCHEDULE = tuple(demo_schedule())
+DEMO_DURATION = sum(seconds for _, seconds in DEMO_SCHEDULE)
 DEFAULTS = dict(app.DEFAULT, lingua="en", volume=80, keep_awake=True, location_set=False,
                 support="tripod", counterweight="none")
 LIMITS = {
@@ -273,6 +290,8 @@ class Session:
         self.next_replay = self.next_frame = self.focus_end = 0
         self.demo_next_at = None
         self.demo_frame = 0
+        self.demo_phase = self.demo_phase_start = None
+        self.demo_flipped = False
         self.side = "West"
         self.startup_alerted = set()
         if demo:
@@ -423,14 +442,35 @@ class Session:
         self.ingest("camera", dict(Event="Sequence", state="complete"))
 
     def start_demo_run(self):
+        if self.state.af or self.state.flip_manuale is not None:
+            raise ValueError("Finish autofocus or exit manual flip mode first.")
         now = time.time()
         self.demo_frame = 0
+        self.demo_steps = iter(DEMO_SCHEDULE)
+        self.demo_flipped = False
+        self.demo_finish_at = now + DEMO_DURATION
         self.demo_next_at = now
+        self.state.flip_watch.reset_side()
+        self.state.assest_fino = now
         # A fresh wheel baseline keeps the first filter silent, including on replay.
         self.ingest("camera", dict(Event="Sequence", state="reset"), at=now)
         self.ingest("camera", dict(Event="Sequence", state="start"), at=now)
         self.state.evento("Simulated Autorun started", "state")
         self.advance_demo_run(now)
+
+    def stop_demo_run(self):
+        if self.demo_next_at is None:
+            raise ValueError("No simulated Autorun is running.")
+        # Discard the scheduled transitions. Cancelling an example must not
+        # generate a false focus failure or change the pier side later.
+        if self.demo_phase == "autofocus":
+            self.state.af = None
+            self.state.evento("Simulated autofocus cancelled", "af")
+        self.demo_next_at = self.demo_phase = self.demo_phase_start = None
+        self.ingest("guida", dict(jsonrpc="2.0", method="get_app_state", result="Guiding"))
+        self.state.assest_fino = time.time()
+        self.ingest("camera", dict(Event="Sequence", state="stop"))
+        self.state.evento("Simulated Autorun stopped", "state")
 
     def demo_progress(self, finished):
         group, offset = divmod(self.demo_frame - 1, DEMO_PER_FILTER)
@@ -443,28 +483,60 @@ class Session:
         return dict(Event="Sequence", state="frame_complete" if finished else "frame_start",
                     target=dict(current_name="Simulated field", seq=seq), frame_summary=summary)
 
-    def advance_demo_run(self, now):
-        # Replay boundary events at their scheduled times so late ticks don't
-        # lengthen exposures, invent overhead or miss a filter change.
-        while self.demo_next_at is not None and now >= self.demo_next_at:
-            at = self.demo_next_at
-            if self.demo_frame:
-                self.ingest("camera", dict(Event="Exposure", state="complete", page="autosave"), at=at)
-                self.ingest("camera", self.demo_progress(finished=True), at=at)
-                if self.demo_frame == len(DEMO_FILTERS) * DEMO_PER_FILTER:
-                    self.demo_next_at = None
-                    self.ingest("camera", dict(Event="Sequence", state="complete"), at=at)
-                    return
-            group, offset = divmod(self.demo_frame, DEMO_PER_FILTER)
-            if offset == 0:
-                label = DEMO_FILTERS[group]
-                self.ingest("camera", dict(Event="WheelMove", state="complete",
-                                           position=tuple(SPOKEN_FILTERS).index(label), filter_name=label), at=at)
+    def demo_flip_notice(self, message):
+        s = self.state
+        s.evento(message, "flip")
+        if not s.pausa and s.cfg["voce"]:
+            s.voce.di(message, "ding")
+
+    def begin_demo_phase(self, phase, at, duration):
+        s = self.state
+        self.demo_phase, self.demo_phase_start = phase, at
+        self.demo_next_at = at + duration
+        if phase == "filter" or (phase == "exposing" and not self.demo_frame):
+            label = DEMO_FILTERS[self.demo_frame // DEMO_PER_FILTER]
+            self.ingest("camera", dict(Event="WheelMove", state="complete",
+                                       position=tuple(SPOKEN_FILTERS).index(label), filter_name=label), at=at)
+        if phase == "exposing":
             self.demo_frame += 1
             self.ingest("camera", self.demo_progress(finished=False), at=at)
             self.ingest("camera", dict(Event="Exposure", state="start", page="autosave",
-                                       exp_us=DEMO_SECONDS * 1_000_000, gain=100), at=at)
-            self.demo_next_at = at + DEMO_SECONDS
+                                       exp_us=duration * 1_000_000, gain=100), at=at)
+        elif phase in ("autofocus", "flip"):
+            self.ingest("guida", dict(jsonrpc="2.0", method="get_app_state", result="Paused"))
+            if phase == "autofocus":
+                self.ingest("camera", dict(Event="AutoFocus", state="start"))
+            else:
+                self.demo_flip_notice("Meridian flip started.")
+        elif phase == "settling":
+            # This is a known simulated flip. Avoid a second, speculative
+            # side-change notification from the live mount observer.
+            self.side = "East" if self.side == "West" else "West"
+            self.demo_flipped = True
+            s.flip_watch.reset_side()
+            self.ingest("guida", dict(jsonrpc="2.0", method="scope_get_pierside", result=self.side))
+            self.ingest("guida", dict(jsonrpc="2.0", method="get_app_state", result="Guiding"))
+            s.assest_fino = self.demo_next_at
+            self.demo_flip_notice("Meridian flip complete.")
+
+    def advance_demo_run(self, now):
+        # Schedule from each boundary, not from the tick that noticed it.
+        while self.demo_next_at is not None and now >= self.demo_next_at:
+            at = self.demo_next_at
+            if self.demo_phase == "exposing":
+                self.ingest("camera", dict(Event="Exposure", state="complete", page="autosave"), at=at)
+                self.ingest("camera", self.demo_progress(finished=True), at=at)
+            elif self.demo_phase == "autofocus":
+                self.ingest("camera", dict(Event="AutoFocus", state="complete"))
+                self.ingest("guida", dict(jsonrpc="2.0", method="get_app_state", result="Guiding"))
+                # Skip the live camera's long recovery interval in this accelerated example.
+                self.state.assest_fino = at
+            phase, duration = next(self.demo_steps, (None, 0))
+            if phase is None:
+                self.demo_next_at = self.demo_phase = self.demo_phase_start = None
+                self.ingest("camera", dict(Event="Sequence", state="complete"), at=at)
+                return
+            self.begin_demo_phase(phase, at, duration)
 
     def simulate(self, now):
         """Exercise the real event handlers without network access or telescope control."""
@@ -475,11 +547,14 @@ class Session:
         if now < self.next_frame:
             return
         self.next_frame = now + 1
-        for method, result in (("get_app_state", "Guiding"), ("scope_get_pierside", self.side),
+        paused = self.demo_phase in ("autofocus", "flip")
+        for method, result in (("get_app_state", "Paused" if paused else "Guiding"), ("scope_get_pierside", self.side),
                                ("scope_get_horiz_coord", [52 + 0.003 * self.state.n % 12, 180.2])):
             self.ingest("guida", dict(jsonrpc="2.0", method=method, result=result))
-        self.ingest("guida", dict(Event="GuideStep", RADistanceRaw=random.gauss(0, .39),
-                                 DECDistanceRaw=random.gauss(0, .28), SNR=35, StarMass=1600))
+        if not paused:
+            self.ingest("guida", dict(Event="GuideStep", RADistanceRaw=random.gauss(0, .39),
+                                     DECDistanceRaw=random.gauss(0, .28), SNR=35, StarMass=1600,
+                                     IsSettle=self.demo_phase == "settling"))
         for event in [dict(Event="PiStatus", temp=32.5), dict(Event="Station", sig_lev=-56),
                       dict(Event="Temperature", value=-10), dict(Event="CoolerPower", value=48)]:
             self.ingest("camera", event)
@@ -527,8 +602,13 @@ class Session:
             data["run"] = self.capture.snapshot(data["t"]) if s.connesso_camera else None
             if self.demo:
                 data["demo_running"] = self.demo_next_at is not None
+                data.update(demo_phase=self.demo_phase, demo_phase_start=self.demo_phase_start,
+                            demo_phase_end=self.demo_next_at)
                 data["demo_plan"] = dict(filters=DEMO_FILTERS, per_filter=DEMO_PER_FILTER,
-                                         seconds=DEMO_SECONDS, started=bool(self.demo_frame))
+                                         seconds=DEMO_SECONDS, total_seconds=DEMO_DURATION,
+                                         started=bool(self.demo_frame), flipped=self.demo_flipped)
+                if data["demo_running"] and data["run"]:
+                    data["run"]["estimated_finish"] = self.demo_finish_at
             if data["run"]:
                 data["run"]["resumed"] = self.resumed_frame
             data.pop("notte", None)
@@ -656,6 +736,9 @@ class Monitor:
             if action == "report":
                 return {"url": session.save_report()}
             with s.lock:
+                if (session.demo and session.demo_next_at is not None
+                        and action in ("focus", "side", "flip", "filter", "autorun", "run")):
+                    raise ValueError("Stop the simulated Autorun first.")
                 if action == "pause":
                     s.pausa = not s.pausa
                     self.voice.muted = s.pausa or not s.cfg["voce"]
@@ -682,13 +765,7 @@ class Monitor:
                 elif action == "side" and session.demo:
                     session.side = "East" if session.side == "West" else "West"
                 elif session.demo and action == "stoprun":
-                    if session.demo_next_at is None:
-                        raise ValueError("No simulated Autorun is running.")
-                    session.demo_next_at = None
-                    session.ingest("camera", dict(Event="Sequence", state="stop"))
-                    s.evento("Simulated Autorun stopped", "state")
-                elif session.demo and action in ("filter", "autorun", "run") and session.demo_next_at is not None:
-                    raise ValueError("Stop the simulated Autorun first.")
+                    session.stop_demo_run()
                 elif action == "run" and session.demo:
                     session.start_demo_run()
                 elif action == "filter" and session.demo:

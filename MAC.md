@@ -13,7 +13,9 @@ Open [the dashboard on this Mac](http://127.0.0.1:8765/) or double-click **Guida
 
 ## Try the simulator
 
-Choose **Try simulator** and then **Start Autorun**. The Mac simulates eight four-second exposures in 32 seconds. Watch the exposure countdown and completed frames in **Current run**. Each filter gets two frames. The run starts quietly on L, then announces OIII, Ha and SII at eight-second intervals. After the eighth frame you’ll hear “Autorun complete.”
+Choose **Try simulator** and then **Start Autorun**. The one-minute example takes two four-second exposures each through L, OIII, Ha and SII. L starts quietly. At each change, the Mac announces the new filter, then the start and end of autofocus. Watch the countdown in **Current run**. The completed frame count holds steady while exposures are paused.
+
+After the fourth frame, the Mac announces a meridian flip. Watch the **Mount** card as the telescope switches pier sides. Guiding settles before the change to Ha. The estimated finish includes these pauses. After frame eight you’ll hear “Autorun complete.” The simulator uses a shortened flip and settling period and never sends commands to the equipment.
 
 **Stop Autorun** ends the sample early without a completion alert. Use **Run again** to repeat it. The timer continues with the browser closed. **Pause alerts** silences speech while progress continues.
 

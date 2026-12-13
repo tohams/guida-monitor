@@ -151,24 +151,29 @@ function renderFinish(run,now,showSeconds) {
   const left=showSeconds?Math.ceil(end-now)+'s':
     minutes>=60?Math.floor(minutes/60)+'h '+(minutes%60)+'m':minutes+'m';
   text('runLeft',left+' left in run');
-  $('runFinish').title='Estimated end of all '+run.total+' frames at '+run.duration+' s per exposure'
+  $('runFinish').title=showSeconds?'Includes all exposures, filter changes, autofocus and the meridian flip.':
+    'Estimated end of all '+run.total+' frames at '+run.duration+' s per exposure'
     +(run.frame_gap!=null?', including typical gaps of '+fmt(run.frame_gap,1,' s'):'')+'. Times are local.';
 }
-let demoAnimation;
+const demoLabels={filter:'Filter change',autofocus:'Autofocus',flip:'Meridian flip',settling:'Guiding settling'};
+let demoAnimation, flipProgress;
 function renderRun(s) {
   cancelAnimationFrame(demoAnimation);
+  flipProgress=undefined;
   const r=s.run;
   visible('runPanel',!!r);
   if(!r)return;
   renderFinish(r,s.t,s.demo_running);
   const finished=['complete','stopped','failed'].includes(r.state);
   const exposing=r.state==='exposing' && Number.isFinite(r.started);
-  const seconds=exposing?Math.max(0,s.t-r.started):null;
-  const status=captureStates[r.state] || captureStates.unknown;
+  const operation=demoLabels[s.demo_phase], timing=exposing || !!operation;
+  const seconds=timing?Math.max(0,s.t-(operation?s.demo_phase_start:r.started)):null;
+  const length=operation?s.demo_phase_end-s.demo_phase_start:r.duration;
+  const status=operation || captureStates[r.state] || captureStates.unknown;
   text('runTitle',finished?'Last run':'Current run');
   text('runMode',r.mode);
   text('captureState',status);
-  $('captureState').dataset.alert=String(['paused','failed','unknown'].includes(r.state));
+  $('captureState').dataset.alert=String(!!operation || ['paused','failed','unknown'].includes(r.state));
   const kind=r.frame_type?r.frame_type[0].toUpperCase()+r.frame_type.slice(1):'';
   text('targetLabel',r.target?'Target':'Frame type');
   text('runTarget',r.target || kind || '—');
@@ -184,23 +189,36 @@ function renderRun(s) {
   progress('runProgress',r.completed,r.total);
   const group=r.group?'Group '+r.group+(r.groups?' of '+r.groups:''):'';
   const within=r.group_frame?'Frame '+r.group_frame+(r.group_total?' of '+r.group_total:''):'';
-  text('groupDetails',[group,within].filter(Boolean).join(' · '));
-  const duration=r.duration?exposureTime(r.duration):'';
-  text('shotTime',exposing?[exposureTime(Math.floor(seconds)),duration].filter(Boolean).join(' / '):duration || '—');
-  progress('shotProgress',seconds,r.duration);
-  // Smooth the short demo exposures between polls. Only the service advances frames.
-  if(s.demo_running && exposing && r.duration && !matchMedia('(prefers-reduced-motion: reduce)').matches){
+  text('groupDetails',operation?'Next exposure · Frame '+(r.completed+1)+' of '+r.total:
+    [group,within].filter(Boolean).join(' · '));
+  const duration=length?exposureTime(length):'';
+  text('shotLabel',operation || 'Exposure');
+  text('shotTime',timing?[exposureTime(Math.floor(seconds)),duration].filter(Boolean).join(' / '):duration || '—');
+  $('shotProgress').setAttribute('aria-label',(operation || 'Exposure')+' elapsed');
+  $('shotProgress').classList.toggle('operation',!!operation);
+  progress('shotProgress',seconds,length);
+  // Interpolate within the current step. Only the service advances the run.
+  if(s.demo_running && timing && length && !matchMedia('(prefers-reduced-motion: reduce)').matches){
     const start=performance.now()-seconds*1000;
+    let lastDrawAt=0;
+    if(s.demo_phase==='flip')flipProgress=Math.min(1,seconds/length);
     const draw=t=>{
       if(s!==session || document.hidden || reports)return;
-      const value=Math.min(r.duration,Math.max(seconds,(t-start)/1000));
+      const value=Math.min(length,Math.max(seconds,(t-start)/1000));
       $('shotProgress').value=value;
-      if(value<r.duration)demoAnimation=requestAnimationFrame(draw);
+      if(s.demo_phase==='flip' && (t-lastDrawAt>=40 || value===length)){
+        lastDrawAt=t;
+        flipProgress=value/length;
+        renderMount();
+      }
+      if(value<length)demoAnimation=requestAnimationFrame(draw);
     };
     demoAnimation=requestAnimationFrame(draw);
   }
-  const left=exposing && r.duration?exposureTime(Math.max(0,Math.ceil(r.duration-seconds)))+' left':'';
-  const details=exposing?[left,r.resumed?'Estimated':r.duration?r.duration+' s':''].filter(Boolean)
+  const left=timing && length?exposureTime(Math.max(0,Math.ceil(length-seconds)))+' left':'';
+  const next={filter:'Autofocus next',autofocus:'Guiding paused',flip:'Guiding paused',settling:'Guiding resumed'};
+  const details=operation?[left,next[s.demo_phase]]:
+    exposing?[left,r.resumed?'Estimated':r.duration?r.duration+' s':''].filter(Boolean)
     :[status,clock(r.updated)];
   text('shotDetails',details.join(' · '));
   $('shotDetails').title=r.resumed?'Estimated from the exposure start before the monitor reconnected':'';
@@ -209,30 +227,46 @@ function renderDemo(s){
   visible('demoPanel',s.demo);
   if(!s.demo)return;
   const running=s.demo_running, plan=s.demo_plan;
+  visible('simPreviews',!running);
+  $('demoPanel').classList.toggle('running',running);
   text('simHint',s.monitor==='pausa'?'Resume alerts to hear previews.':
-    !s.cfg.voce?'Turn on voice alerts in Settings.':
-    running?'Filter and finish previews are on hold.':'Play an alert on this Mac.');
+    !s.cfg.voce?'Turn on voice alerts in Settings.':'Play an alert on this Mac.');
   $('simFocus').disabled=!!s.af_da;
-  for(const id of ['simFilter','simChangeFilter','simAutorun'])$(id).disabled=running;
+  $('simRun').disabled=!running && !!(s.af_da || s.flip);
+  $('simRun').title=$('simRun').disabled?'Finish autofocus or exit manual flip mode first.':
+    'Autofocus after each filter change. Meridian flip halfway through the run.';
   const frames=plan.filters.length*plan.per_filter;
-  text('simPlan',frames+' frames × '+plan.seconds+' s · '+frames*plan.seconds+' s total');
+  text('simPlan',frames+' frames · '+(plan.filters.length-1)+' autofocus cycles · '+plan.total_seconds+' s');
   text('simRunLabel',running?'Stop Autorun':plan.started?'Run again':'Start Autorun');
   $('simRun').dataset.running=String(running);
   $('simRun').querySelector('path').setAttribute('d',icons[running?'stop':'play']);
-  const steps=$('simSteps');
+  const steps=$('simSteps'), middle=Math.floor(plan.filters.length/2);
   const completed=plan.started?s.run?.completed || 0:0;
-  plan.filters.forEach((label,i)=>{
-    let step=steps.children[i];
-    if(!step){
-      step=document.createElement('li');
-      step.append(document.createElement('b'),document.createElement('span'));
+  const flipping=s.demo_phase==='flip' || s.demo_phase==='settling';
+  if(!steps.children.length){
+    plan.filters.forEach((label,i)=>{
+      if(i===middle){
+        const flip=document.createElement('li');
+        flip.className='flipStep';
+        flip.textContent='Flip';
+        flip.title='Meridian flip';
+        steps.append(flip);
+      }
+      const step=document.createElement('li'), name=document.createElement('b');
+      name.textContent=label;
+      step.append(name,document.createElement('span'));
       steps.append(step);
-    }
+    });
+  }
+  const flip=steps.children[middle];
+  flip.setAttribute('aria-current',flipping?'step':'false');
+  flip.classList.toggle('done',!flipping && plan.started && plan.flipped);
+  plan.filters.forEach((label,i)=>{
+    const step=steps.children[i<middle?i:i+1];
     const count=Math.min(plan.per_filter,Math.max(0,completed-i*plan.per_filter));
-    const active=running && s.run?.group===i+1;
+    const active=running && !flipping && s.run?.filter_name===label;
     step.setAttribute('aria-current',active?'step':'false');
     step.classList.toggle('done',count===plan.per_filter);
-    step.firstChild.textContent=label;
     step.lastChild.textContent=count+'/'+plan.per_filter;
   });
 }
@@ -243,6 +277,7 @@ function renderSession(){
   const waiting=s.monitor==='waiting' || (!s.n && s.monitor==='ferma');
   const looping=s.app_state==='Looping';
   let headline=s.monitor==='guida' && s.livello?'High guiding error':labels[s.monitor] || s.monitor;
+  if(s.demo_phase==='flip' && s.monitor!=='pausa')headline='Meridian flip';
   // Camera activity can coexist with a looping guider. Preserve any guiding alarm.
   if(waiting){
     headline='Waiting for guiding';
@@ -252,7 +287,8 @@ function renderSession(){
     }
   }
   text('monitorState',headline);
-  indicator('guide',!s.conn.guida?'Guider reconnecting':looping?'Guider looping':'Guider connected',s.conn.guida);
+  indicator('guide',!s.conn.guida?'Guider reconnecting':looping?'Guider looping':
+    s.demo_running && s.app_state==='Paused'?'Guiding paused':'Guider connected',s.conn.guida);
   indicator('camera',s.conn.camera?'Camera connected':'Camera reconnecting',s.conn.camera);
   indicator('power',s.awake?'Mac held awake':'Idle sleep allowed',s.awake);
   const speaking=s.cfg.voce && v.available && !v.muted && !v.error;
@@ -269,7 +305,7 @@ function renderSession(){
   $('rms').style.color=r?.tot>s.soglia?'var(--amber)':'var(--mint)';
   text('samples',r?'RMS over '+r.n+' guide frames · '+s.n.toLocaleString()+' received':s.n?'Waiting for fresh guide frames':'Guiding alarms start after the first guide frame.');
   const poleLabel = m.pole==='north'?'North celestial pole':m.pole==='south'?'South celestial pole':'';
-  text('pier',poleLabel || (m.pier ? m.pier+' pier side' : 'Side unknown'));
+  text('pier',s.demo_phase==='flip'?'Meridian flip':poleLabel || (m.pier ? m.pier+' pier side' : 'Side unknown'));
   $('mount').setAttribute('aria-label',(poleLabel || 'Telescope pointing')+'. Drag to rotate the view.');
   visible('mountWait',m.alt==null);
   $('mount').classList.toggle('idleRig',m.alt==null);
@@ -285,13 +321,20 @@ function renderSession(){
   text('sensor',fmt(c.temp_sensore,1,' °C'));text('cooler',fmt(c.cooler,0,'%'));
   text('air',fmt(c.temp_air,1,' °C'));text('signal',fmt(c.wifi,0,' dBm'));
   text('manual',s.flip?'Exit flip mode':'Mute for flip');
-  $('manual').disabled=s.monitor==='pausa';
+  $('manual').disabled=s.monitor==='pausa' || !!s.demo_running;
   const loc=s.cfg.location_set;
+  if(s.demo_running){
+    text('flipInfo',s.demo_phase==='flip'?'Mount switching sides. Guiding is paused.':
+      s.demo_phase==='settling'?'Flip complete. Guiding is settling on the '+m.pier+' side.':
+      s.demo_plan.flipped?'Flip complete. Guiding resumed on the '+m.pier+' side.':
+      'The simulator will switch pier sides after frame '+s.run.total/2+'.');
+  }else{
   text('flipInfo',s.flip?'Guiding alerts are suspended until the mount changes sides and guiding resumes.':
     !loc?'Set your location for a forecast. Pier-side alerts work without it.':
     !s.oggetto && m.pole?'Point at an imaging target before setting a flip forecast.':
     !s.oggetto?'Use the mount’s current pointing to predict the next flip. Refresh after a target change.':
     s.oggetto.flip?'Estimated at '+clock(s.oggetto.flip)+' · '+(s.oggetto.flip>s.t?elapsed(s.oggetto.flip-s.t)+' left':'due now'):'Transit passed for this target.');
+  }
   text('target',!loc?'Set location':s.oggetto?'Clear forecast':'Use current pointing');
   $('target').disabled=!!(loc && !s.oggetto && (m.alt==null || m.pole));
   if ($('timeline').dataset.rendered !== s.id+':'+eventId) {
@@ -346,21 +389,21 @@ function renderMount(){
     const gear=[label('tubo'),label('montatura'),label('support')];
     if(settings.montatura==='am5' && settings.counterweight==='black5')gear.push('5 kg black counterweight');
     text('rigDetails',gear.join('  ·  '));
-    text('rigTitle',m.pole?$('pier').textContent:'Mount');
+    text('rigTitle',session.demo_phase==='flip'?'Meridian flip':m.pole?$('pier').textContent:'Mount');
     text('rigStatus',m.alt==null?'Preview only · Waiting for mount position':
       'Alt '+$('alt').textContent+'   ·   Az '+$('az').textContent+'   ·   Moon angle '+$('moonAngle').textContent);
   }
-  drawMount(expanded?'rigCanvas':'mount',m,m.latitude ?? (session.cfg.location_set?session.cfg.lat:45));
+  drawMount(expanded?'rigCanvas':'mount',m,m.latitude ?? (session.cfg.location_set?session.cfg.lat:45),flipProgress);
 }
-function drawMount(id,m,lat){
+function drawMount(id,m,lat,flipProgress){
   const el=$(id), preview=m.alt==null, {width,height}=el.getBoundingClientRect();
   if (!width || !height) return;
-  const key=[width,height,devicePixelRatio,m.alt,m.az,m.pier,lat,view.yaw,view.pitch,
+  const key=[width,height,devicePixelRatio,m.alt,m.az,m.pier,lat,flipProgress,view.yaw,view.pitch,
     settings.montatura,settings.tubo,settings.support,settings.counterweight].join();
   if (el.dataset.drawn===key) return;
   const [ctx,w,h]=drawing(id);
   if (preview) m={alt:lat,az:0};
-  Montatura3D.disegna(ctx,w,preview?h-32:h,{alt:m.alt,az:m.az,pier:m.pier||'West',lat,view,
+  Montatura3D.disegna(ctx,w,preview?h-32:h,{alt:m.alt,az:m.az,pier:m.pier||'West',lat,view,flipProgress,
     montatura:settings.montatura,tubo:settings.tubo,support:settings.support,counterweight:settings.counterweight,
     ovest:'W',colori:{linea:'#405976',testo:'#a5b8cf',nord:'#ffb499',acc:'#74dbca'}});
   el.dataset.drawn=key;

@@ -64,3 +64,25 @@ for (const [alt, az] of [[30.01, 0], [45, 120], [41, 248], [52, 180.2]]) {
   vector(east.e, opposite(west.e));
   assert.ok(east.d[0] > 0 && west.d[0] < 0);
 }
+
+// The demo goes through the counterweight-down pose and reacquires its target.
+for (const lat of [45, -32]) {
+  for (const pier of ['East', 'West']) {
+    const pose = flipProgress => mountAxes({lat, alt:52, az:180.2, pier, flipProgress});
+    const original = pose(0), home = pose(.5), finish = pose(1);
+    const other = axes(lat, 52, 180.2, pier==='East'?'West':'East');
+    vector(home.t, lat<0?opposite(home.p):home.p);
+    close(home.d[2], Math.cos(radians(lat)));
+    vector(finish.t, original.t);
+    vector(finish.d, other.d);
+    vector(finish.e, other.e);
+    let previous = original;
+    for (let i=1; i<=100; i++) {
+      const current = pose(i/100);
+      close(dot(current.d, current.p), 0);
+      close(dot(current.t, current.d), 0);
+      assert.ok(dot(previous.d, current.d)>.99 && dot(previous.t, current.t)>.99);
+      previous = current;
+    }
+  }
+}

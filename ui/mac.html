@@ -58,10 +58,10 @@
     <section id="demoPanel" aria-labelledby="simTitle" hidden>
       <div class="simRunBar">
         <div><b id="simTitle">Simulated Autorun</b><small id="simPlan"></small></div>
-        <ol id="simSteps" aria-label="Completed frames by filter"></ol>
+        <ol id="simSteps" aria-label="Filter progress and meridian flip"></ol>
         <button id="simRun"><span data-icon="play"></span><span id="simRunLabel">Start Autorun</span></button>
       </div>
-      <div class="row simPreviews">
+      <div id="simPreviews" class="row simPreviews">
         <div><b>Alert previews</b><small id="simHint">Play an alert on this Mac.</small></div>
         <div class="simControls">
           <button id="simFocus">Autofocus</button>
@@ -105,7 +105,7 @@
           <small id="groupDetails"></small>
         </div>
         <div>
-          <div class="row"><b>Exposure</b><span id="shotTime"></span></div>
+          <div class="row"><b id="shotLabel">Exposure</b><span id="shotTime"></span></div>
           <progress id="shotProgress" aria-label="Exposure elapsed"></progress>
           <small id="shotDetails"></small>
         </div>

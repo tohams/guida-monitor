@@ -29,6 +29,28 @@
     } else {
       d = V.norm(cross);
       if ((o.pier === 'West' && d[0] > 0) || (o.pier === 'East' && d[0] < 0)) d = V.mul(d, -1);
+      const f = o.flipProgress;
+      if (f === 1) {
+        d = V.mul(d, -1);
+      } else if (f > 0 && f < 1) {
+        // Rotate the two joints, not the pointing vector. At home the saddle
+        // is above the polar axis and the tube points at the visible pole.
+        const home = [0, -Math.sin(lat), Math.cos(lat)];
+        const pole = lat < 0 ? V.mul(p, -1) : p;
+        const ra0 = Math.atan2(d[0], V.dot(d, home));
+        const ra1 = ra0 + (ra0 < 0 ? Math.PI : -Math.PI);
+        const dec0 = Math.atan2(V.dot(t, V.cross(d, pole)), V.dot(t, pole));
+
+        // Two cubic arcs meet at RA zero with the same angular velocity,
+        // including for a flip slightly before or after the meridian.
+        const phase = 2*f - 1, u = Math.abs(phase);
+        const speed = 1.5 * Math.min(Math.abs(ra0), Math.abs(ra1)) * Math.sign(ra1-ra0);
+        const ra = (phase < 0 ? ra0 : ra1)*u*u*(3-2*u) + speed*phase*(1-u)**2;
+        const dec = dec0 * (1 - 2*f*f*(3-2*f));
+        d = V.mul(home, Math.cos(ra));
+        d[0] = Math.sin(ra);
+        t = V.add(V.mul(pole, Math.cos(dec)), V.mul(V.cross(d, pole), Math.sin(dec)));
+      }
     }
     return {t, p, d, e: V.norm(V.cross(t, d)), polar};
   }
@@ -46,7 +68,7 @@
     const ox = w/2, oy = h/2 + sc*(top-bottom)/2;
     const P = v => { const X1 = v[0] * cy - v[1] * sy, Y1 = v[0] * sy + v[1] * cy;
       return [ox + X1 * sc, oy - (v[2] * cp + Y1 * sp) * sc, Y1 * cp - v[2] * sp]; };
-    const chiave = [polar, o.alt.toFixed(2), o.az.toFixed(2), o.pier, o.lat, o.montatura, o.tubo, o.support, o.counterweight].join();
+    const chiave = [polar, o.alt.toFixed(2), o.az.toFixed(2), o.pier, o.lat, o.montatura, o.tubo, o.support, o.counterweight, o.flipProgress].join();
     const nuova = chiave !== cacheChiave;
     const polys = nuova ? [] : cachePolys;
 
