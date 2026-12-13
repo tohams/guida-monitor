@@ -356,51 +356,82 @@ class WebMonitorTests(unittest.TestCase):
 
     def test_timed_demo_repeats_all_phases_and_announces_each_change_once(self):
         tick = self.timed_demo()
+        starts = (0, 8, 23, 31, 53, 61, 76, 84)
+        transitions = {t: "exposing" for t in starts}
+        for t in starts[1:]:
+            transitions[t - 4], transitions[t - 2] = "dither", "dither_settling"
+        transitions.update({12: "filter", 15: "autofocus", 35: "flip", 39: "settling",
+                            42: "filter", 45: "autofocus", 65: "filter", 68: "autofocus", 88: None})
         focus, focused = "Autofocus running, alerts paused", "Autofocus finished"
-        transitions = {
-            0: ("exposing", None),
-            8: ("filter", "Filter changed to oxygen three."),
-            11: ("autofocus", focus), 15: ("exposing", focused),
-            23: ("flip", "Meridian flip started."),
-            27: ("settling", "Meridian flip complete."),
-            30: ("filter", "Filter changed to hydrogen alpha."),
-            33: ("autofocus", focus), 37: ("exposing", focused),
-            45: ("filter", "Filter changed to sulfur two."),
-            48: ("autofocus", focus), 52: ("exposing", focused),
-            60: (None, "Autorun complete."),
+        speech = {
+            12: "Filter changed to oxygen three.", 15: focus, 19: focused,
+            35: "Meridian flip started.", 39: "Meridian flip complete.",
+            42: "Filter changed to hydrogen alpha.", 45: focus, 49: focused,
+            65: "Filter changed to sulfur two.", 68: focus, 72: focused,
+            88: "Autorun complete.",
         }
         messages = self.monitor.voice.messages
         for _ in range(2):
             messages.clear()
             self.command("run")
-            start, expected = time.time(), []
-            for elapsed in range(62):
+            start, phase = time.time(), None
+            for elapsed in range(90):
                 snapshot = tick(0 if elapsed == 0 else 1)
                 run = snapshot["run"]
-                if elapsed in transitions:
-                    phase, notice = transitions[elapsed]
-                    if notice:
-                        expected.append(notice)
+                phase = transitions.get(elapsed, phase)
                 self.assertEqual(snapshot["demo_phase"], phase, elapsed)
-                self.assertEqual(snapshot["demo_running"], elapsed < 60)
-                self.assertEqual([text for text, tone in messages], expected, elapsed)
+                self.assertEqual(snapshot["demo_running"], elapsed < 88)
+                self.assertEqual([text for text, _ in messages],
+                                 [notice for t, notice in speech.items() if t <= elapsed], elapsed)
                 if elapsed == 0:
                     original = snapshot["mount"]["pier"]
                     self.assertIn(original, ("East", "West"))
-                self.assertEqual(snapshot["mount"]["pier"] == original, elapsed < 27)
+                self.assertEqual(snapshot["mount"]["pier"] == original, elapsed < 39)
                 self.assertEqual(snapshot["af_da"] is not None, phase == "autofocus")
-                if elapsed < 60:
-                    self.assertEqual(run["estimated_finish"], start + 60)
+                if elapsed < 88:
+                    self.assertEqual(run["estimated_finish"], start + 88)
+                index = sum(elapsed >= t for t in starts)
+                self.assertEqual((run["frame"], run["completed"], run["total"]),
+                                 (index, index - int(phase == "exposing"), 8), elapsed)
                 if phase == "exposing":
-                    index = sum(elapsed >= t for t in (0, 4, 15, 19, 37, 41, 52, 56))
-                    self.assertEqual((run["frame"], run["completed"], run["total"]), (index, index - 1, 8))
                     self.assertEqual((run["state"], run["duration"]), ("exposing", 4))
                     self.assertEqual(run["filter_name"], ("L", "OIII", "Ha", "SII")[(index - 1) // 2])
-            self.assertEqual((run["state"], run["completed"]), ("complete", 8))
+                    sample = snapshot["frame"][-1]
+                    self.assertFalse(sample["dither"] or sample["settle"], elapsed)
+                elif phase in ("dither", "dither_settling"):
+                    sample = snapshot["frame"][-1]
+                    self.assertEqual(sample["t"], start + elapsed)
+                    self.assertTrue(sample["dither" if phase == "dither" else "settle"])
+            self.assertEqual(run["state"], "complete")
+            samples = snapshot["frame"][-snapshot["cfg"]["frame_rms"]:]
+            usable = sum(not (f["dither"] or f["settle"]) for f in samples)
+            self.assertLess(usable, len(samples))
+            self.assertEqual(snapshot["rms"]["n"], usable)
+            events = [e for e in snapshot["eventi"] if e["t"] >= start]
+            self.assertEqual([e["t"] - start for e in events if e["tipo"] == "dither"],
+                             [t - 4 for t in starts[1:]])
+            self.assertEqual([e["t"] - start for e in events if e["testo"] == "Settling done"],
+                             list(starts[1:]))
+
+    def test_dither_samples_follow_phase_boundaries_even_when_guide_ticks_drift(self):
+        tick = self.timed_demo()
+        self.command("run")
+        tick(0)
+        tick(4.01)
+        self.assertTrue(tick(1)["frame"][-1]["dither"])
+        # The phase changes 10 ms before the next guide tick is due.
+        # Publish the first settling sample at the boundary.
+        settled = tick(.99)
+        self.assertEqual(settled["demo_phase"], "dither_settling")
+        self.assertTrue(settled["frame"][-1]["settle"])
+        tick(1.01)
+        exposing = tick(.99)
+        self.assertEqual(exposing["demo_phase"], "exposing")
+        self.assertFalse(exposing["frame"][-1]["settle"])
 
     def test_timed_demo_rejects_overlapping_previews_and_stops_without_delayed_events(self):
         tick = self.timed_demo()
-        for when, phase in ((12, "autofocus"), (25, "flip")):
+        for when, phase in ((5, "dither"), (7, "dither_settling"), (16, "autofocus"), (37, "flip")):
             self.command("run")
             first = tick(0)
             for action in ("run", "filter", "autorun", "focus", "side"):
@@ -414,10 +445,12 @@ class WebMonitorTests(unittest.TestCase):
             self.assertFalse(stopped["demo_running"])
             self.assertEqual(stopped["run"]["state"], "stopped")
             messages = list(self.monitor.voice.messages)
-            later = tick(65)
+            later = tick(95)
             self.assertEqual(later["id"], first["id"])
             self.assertEqual(later["mount"]["pier"], first["mount"]["pier"])
             self.assertEqual(later["run"]["state"], "stopped")
+            self.assertFalse(later["frame"][-1]["dither"] or later["frame"][-1]["settle"])
+            self.assertEqual(later["eventi"], stopped["eventi"])
             self.assertEqual(self.monitor.voice.messages, messages)
             self.assertNotIn(("Autorun complete.", "ding"), messages)
 
@@ -425,20 +458,24 @@ class WebMonitorTests(unittest.TestCase):
         tick = self.timed_demo()
         self.command("run")
         first = tick(0)
-        run = tick(42.5)["run"]
+        self.assertEqual(tick(59.5)["demo_phase"], "dither_settling")
+        run = tick(2)["run"]
         self.assertEqual((run["frame"], run["completed"], run["total"]), (6, 5, 8))
         self.assertEqual((run["group"], run["groups"], run["group_frame"], run["group_total"]),
                          (3, 4, 2, 2))
-        self.assertEqual(run["estimated_finish"], first["t"] + 60)
-        self.assertEqual(run["started"], first["t"] + 41)
-        self.assertEqual(tick(18)["run"]["state"], "complete")
+        self.assertEqual(run["estimated_finish"], first["t"] + 88)
+        self.assertEqual(run["started"], first["t"] + 61)
+        finished = tick(27)
+        self.assertEqual(finished["run"]["state"], "complete")
+        self.assertEqual(sum(e["tipo"] == "dither" for e in finished["eventi"]), 7)
+        self.assertEqual(sum(e["testo"] == "Settling done" for e in finished["eventi"]), 7)
         self.assertEqual(len(self.monitor.voice.messages), 12)
 
     def test_timed_demo_pausing_alerts_does_not_pause_frames_or_replay_speech(self):
         tick = self.timed_demo()
         self.command("run")
         self.command("pause")
-        for _ in range(60):
+        for _ in range(88):
             snapshot = tick()
         self.assertFalse(snapshot["demo_running"])
         self.assertEqual((snapshot["run"]["state"], snapshot["run"]["completed"]), ("complete", 8))

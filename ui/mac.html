@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>Guida Monitor</title>
-<link rel="icon" href="/icona.png">
+<title>Red Snake Observatory Monitor</title>
+<link rel="icon" type="image/png" href="/red-snake.png">
 <link rel="stylesheet" href="/mac.css">
 <script defer src="/mount3d.js"></script>
 <script defer src="/mac.js"></script>
@@ -13,7 +13,10 @@
 <body>
 <header>
   <div class="wrap top">
-    <div class="brand"><svg width="33" height="33" viewBox="0 0 40 40" fill="none" aria-hidden="true"><circle cx="20" cy="20" r="14" stroke="currentColor" stroke-width="1.8" stroke-dasharray="62 8 12 6" transform="rotate(-25 20 20)"/><path d="M20 8Q21 19 31 20Q21 21 20 32Q19 21 9 20Q19 19 20 8" fill="currentColor"/><circle cx="32" cy="9" r="3" fill="currentColor"/></svg>Guida Monitor</div>
+    <div class="brand">
+      <img src="/red-snake.png" width="56" height="56" alt="">
+      <span>Red Snake <span>Observatory Monitor</span></span>
+    </div>
     <nav><button id="sessionTab" aria-current="page">Session</button><button id="reportsTab">Reports</button></nav>
     <div class="right"><span class="status" id="service">Connecting</span>
       <button class="icon" id="night" title="Red night mode" aria-label="Red night mode" aria-pressed="false" data-icon="moon"></button>
@@ -116,7 +119,7 @@
         <button data-minutes="2" aria-pressed="true">2m</button><button data-minutes="5">5m</button><button data-minutes="15">15m</button><button data-minutes="30">30m</button></div></div>
         <div class="values"><div><small>Total RMS</small><strong id="rms">—</strong></div><div><small class="ra">RA</small><strong id="ra">—</strong></div><div><small class="dec">DEC</small><strong id="dec">—</strong></div><div><small>Alert above</small><strong id="limit">—</strong></div></div>
         <div class="chart"><canvas id="chart" aria-label="RA and DEC guide errors in arcseconds"></canvas><small id="plotWait" hidden>Waiting for guide frames</small></div>
-        <small id="samples"></small>
+        <div class="sampleInfo"><small id="samples"></small><small id="ditherKey" hidden>Dither</small></div>
       </article>
       <article class="rig"><div class="row"><h2>Mount</h2><small id="pier"></small>
         <button class="icon" id="expandMount" title="Expand mount view" aria-label="Expand mount view" data-icon="expand"></button></div>

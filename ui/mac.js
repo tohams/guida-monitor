@@ -151,11 +151,12 @@ function renderFinish(run,now,showSeconds) {
   const left=showSeconds?Math.ceil(end-now)+'s':
     minutes>=60?Math.floor(minutes/60)+'h '+(minutes%60)+'m':minutes+'m';
   text('runLeft',left+' left in run');
-  $('runFinish').title=showSeconds?'Includes all exposures, filter changes, autofocus and the meridian flip.':
+  $('runFinish').title=showSeconds?'Includes exposures, dithering, settling, filter changes, autofocus and the meridian flip.':
     'Estimated end of all '+run.total+' frames at '+run.duration+' s per exposure'
     +(run.frame_gap!=null?', including typical gaps of '+fmt(run.frame_gap,1,' s'):'')+'. Times are local.';
 }
-const demoLabels={filter:'Filter change',autofocus:'Autofocus',flip:'Meridian flip',settling:'Guiding settling'};
+const demoLabels={filter:'Filter change',autofocus:'Autofocus',flip:'Meridian flip',settling:'Guiding settling',
+  dither:'Dithering',dither_settling:'Dither settling'};
 let demoAnimation, flipProgress;
 function renderRun(s) {
   cancelAnimationFrame(demoAnimation);
@@ -216,7 +217,8 @@ function renderRun(s) {
     demoAnimation=requestAnimationFrame(draw);
   }
   const left=timing && length?exposureTime(Math.max(0,Math.ceil(length-seconds)))+' left':'';
-  const next={filter:'Autofocus next',autofocus:'Guiding paused',flip:'Guiding paused',settling:'Guiding resumed'};
+  const next={filter:'Autofocus next',autofocus:'Dither next',flip:'Guiding paused',settling:'Guiding resumed',
+    dither:'Settling next',dither_settling:'Exposure next'};
   const details=operation?[left,next[s.demo_phase]]:
     exposing?[left,r.resumed?'Estimated':r.duration?r.duration+' s':''].filter(Boolean)
     :[status,clock(r.updated)];
@@ -234,9 +236,9 @@ function renderDemo(s){
   $('simFocus').disabled=!!s.af_da;
   $('simRun').disabled=!running && !!(s.af_da || s.flip);
   $('simRun').title=$('simRun').disabled?'Finish autofocus or exit manual flip mode first.':
-    'Autofocus after each filter change. Meridian flip halfway through the run.';
+    'Dither and settle between all exposures. Autofocus after filter changes. Meridian flip halfway through.';
   const frames=plan.filters.length*plan.per_filter;
-  text('simPlan',frames+' frames · '+(plan.filters.length-1)+' autofocus cycles · '+plan.total_seconds+' s');
+  text('simPlan',frames+' frames · '+(frames-1)+' dithers · '+plan.total_seconds+' s');
   text('simRunLabel',running?'Stop Autorun':plan.started?'Run again':'Start Autorun');
   $('simRun').dataset.running=String(running);
   $('simRun').querySelector('path').setAttribute('d',icons[running?'stop':'play']);
@@ -277,7 +279,7 @@ function renderSession(){
   const waiting=s.monitor==='waiting' || (!s.n && s.monitor==='ferma');
   const looping=s.app_state==='Looping';
   let headline=s.monitor==='guida' && s.livello?'High guiding error':labels[s.monitor] || s.monitor;
-  if(s.demo_phase==='flip' && s.monitor!=='pausa')headline='Meridian flip';
+  if(s.monitor!=='pausa' && ['flip','dither','dither_settling'].includes(s.demo_phase))headline=demoLabels[s.demo_phase];
   // Camera activity can coexist with a looping guider. Preserve any guiding alarm.
   if(waiting){
     headline='Waiting for guiding';
@@ -425,6 +427,15 @@ function plot(){
     const t=start+(end-start)*i/ticks;
     ctx.textAlign=i===0?'left':i===ticks?'right':'center';
     ctx.fillText(new Date(t*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:range<5?'2-digit':undefined,hour12:false}),X(t),h-2);
+  }
+  // One marker per dither, even when the guider returns several flagged samples.
+  const dithers=session.demo?recent.filter((f,i)=>f.dither && !recent[i-1]?.dither):[];
+  visible('ditherKey',dithers.length>0);
+  if(dithers.length){
+    ctx.save();
+    ctx.strokeStyle='#ffc382';ctx.setLineDash([3,4]);ctx.beginPath();
+    for(const f of dithers){ctx.moveTo(X(f.t),8);ctx.lineTo(X(f.t),bottom);}
+    ctx.stroke();ctx.restore();
   }
   for (const key of ['ra','dec']){
     ctx.strokeStyle=key==='ra'?'#70baff':'#c0a3ff';ctx.lineWidth=1.6;ctx.beginPath();

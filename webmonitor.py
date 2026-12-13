@@ -32,10 +32,11 @@ SPOKEN_FILTERS = {"OIII": "oxygen three", "Ha": "hydrogen alpha", "SII": "sulfur
 DEMO_FILTERS = ("L", "OIII", "Ha", "SII")
 DEMO_PER_FILTER = 2
 DEMO_SECONDS = 4
+DEMO_DITHER_SECONDS = 2
 
 
 def demo_schedule():
-    """One minute including the pauses between groups. Durations are in seconds."""
+    """Durations in seconds, including guider and camera operations."""
     for group in range(len(DEMO_FILTERS)):
         if group == len(DEMO_FILTERS) // 2:
             yield "flip", 4
@@ -43,7 +44,11 @@ def demo_schedule():
         if group:
             yield "filter", 3
             yield "autofocus", 4
-        for _ in range(DEMO_PER_FILTER):
+        for sub in range(DEMO_PER_FILTER):
+            # Dither after any flip and focus, just before the next light.
+            if group or sub:
+                yield "dither", DEMO_DITHER_SECONDS
+                yield "dither_settling", 2
             yield "exposing", DEMO_SECONDS
 
 
@@ -493,6 +498,9 @@ class Session:
         s = self.state
         self.demo_phase, self.demo_phase_start = phase, at
         self.demo_next_at = at + duration
+        # Real worker ticks can drift a few ms past the one-second guide cadence.
+        # Always sample the new phase immediately, even for short settling steps.
+        self.next_frame = at
         if phase == "filter" or (phase == "exposing" and not self.demo_frame):
             label = DEMO_FILTERS[self.demo_frame // DEMO_PER_FILTER]
             self.ingest("camera", dict(Event="WheelMove", state="complete",
@@ -502,6 +510,10 @@ class Session:
             self.ingest("camera", self.demo_progress(finished=False), at=at)
             self.ingest("camera", dict(Event="Exposure", state="start", page="autosave",
                                        exp_us=duration * 1_000_000, gain=100), at=at)
+        elif phase in ("dither", "dither_settling"):
+            if phase == "dither":
+                self.ingest("guida", dict(Event="GuidingDithered"))
+            s.assest_fino = self.demo_next_at
         elif phase in ("autofocus", "flip"):
             self.ingest("guida", dict(jsonrpc="2.0", method="get_app_state", result="Paused"))
             if phase == "autofocus":
@@ -526,6 +538,8 @@ class Session:
             if self.demo_phase == "exposing":
                 self.ingest("camera", dict(Event="Exposure", state="complete", page="autosave"), at=at)
                 self.ingest("camera", self.demo_progress(finished=True), at=at)
+            elif self.demo_phase == "dither_settling":
+                self.ingest("guida", dict(Event="SettleDone", Status=0))
             elif self.demo_phase == "autofocus":
                 self.ingest("camera", dict(Event="AutoFocus", state="complete"))
                 self.ingest("guida", dict(jsonrpc="2.0", method="get_app_state", result="Guiding"))
@@ -552,9 +566,19 @@ class Session:
                                ("scope_get_horiz_coord", [52 + 0.003 * self.state.n % 12, 180.2])):
             self.ingest("guida", dict(jsonrpc="2.0", method=method, result=result))
         if not paused:
-            self.ingest("guida", dict(Event="GuideStep", RADistanceRaw=random.gauss(0, .39),
-                                     DECDistanceRaw=random.gauss(0, .28), SNR=35, StarMass=1600,
-                                     IsSettle=self.demo_phase == "settling"))
+            ra, dec = random.gauss(0, .39), random.gauss(0, .28)
+            if self.demo_phase in ("dither", "dither_settling"):
+                # Change direction each time and let the guide error decay back to normal.
+                age = now - self.demo_phase_start
+                if self.demo_phase == "dither_settling":
+                    age += DEMO_DITHER_SECONDS
+                angle = self.demo_frame * math.radians(137.5)
+                offset = 2.4 * math.exp(-.85 * age)
+                ra += offset * math.cos(angle)
+                dec += offset * math.sin(angle)
+            self.ingest("guida", dict(Event="GuideStep", RADistanceRaw=ra, DECDistanceRaw=dec,
+                                     SNR=35, StarMass=1600, IsDither=self.demo_phase == "dither",
+                                     IsSettle=self.demo_phase in ("settling", "dither_settling")))
         for event in [dict(Event="PiStatus", temp=32.5), dict(Event="Station", sig_lev=-56),
                       dict(Event="Temperature", value=-10), dict(Event="CoolerPower", value=48)]:
             self.ingest("camera", event)
@@ -827,6 +851,7 @@ class Handler(BaseHTTPRequestHandler):
         "/mac.css": ("mac.css", "text/css; charset=utf-8"),
         "/mac.js": ("mac.js", "text/javascript; charset=utf-8"),
         "/mount3d.js": ("mount3d.js", "text/javascript; charset=utf-8"),
+        "/red-snake.png": ("red-snake.png", "image/png"),
         "/icona.png": ("icona.png", "image/png")
     }
 

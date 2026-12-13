@@ -1,6 +1,6 @@
 # Guida Monitor for macOS
 
-Open [the dashboard on this Mac](http://127.0.0.1:8765/) or double-click **Guida Monitor** in your user Applications folder. This fork uses Dario Pastore’s guiding calculations, ASIAIR event handling, mount model and reports. The Mac service and dashboard run independently from the original Windows application.
+Open [Red Snake Observatory Monitor](http://127.0.0.1:8765/) or double-click **Guida Monitor** in your user Applications folder. This fork uses Dario Pastore’s guiding calculations, ASIAIR event handling, mount model and reports. The Mac service and dashboard run independently from the original Windows application.
 
 ## Your first night
 
@@ -13,7 +13,9 @@ Open [the dashboard on this Mac](http://127.0.0.1:8765/) or double-click **Guida
 
 ## Try the simulator
 
-Choose **Try simulator** and then **Start Autorun**. The one-minute example takes two four-second exposures each through L, OIII, Ha and SII. L starts quietly. At each change, the Mac announces the new filter, then the start and end of autofocus. Watch the countdown in **Current run**. The completed frame count holds steady while exposures are paused.
+Choose **Try simulator** and then **Start Autorun**. The 88-second example takes two four-second exposures each through L, OIII, Ha and SII. L starts quietly. At each change, the Mac announces the new filter, then the start and end of autofocus. Watch the countdown in **Current run**. The completed frame count holds steady while exposures are paused.
+
+Between each pair of exposures the guider dithers for two seconds and settles for two seconds. At filter changes, this happens after autofocus. The seven dithers appear as dashed amber lines on the guiding chart and as entries in the event log. They are silent. The RMS calculation excludes samples taken during dithering and settling.
 
 After the fourth frame, the Mac announces a meridian flip. Watch the **Mount** card as the telescope switches pier sides. Guiding settles before the change to Ha. The estimated finish includes these pauses. After frame eight you’ll hear “Autorun complete.” The simulator uses a shortened flip and settling period and never sends commands to the equipment.
 
