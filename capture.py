@@ -1,4 +1,4 @@
-"""Passive ASIAIR capture progress. Only keep fields shown in the dashboard."""
+"""Passive ASIAIR capture progress and one-shot notifications."""
 from collections import deque
 import re
 from statistics import median
@@ -97,6 +97,8 @@ class Capture:
         self._ignore_exposure = False
         self._wheel = None
         self._wheel_moved = False
+        self._last_filter = (None, None)
+        self._filter_due = None
         self._labels = {}
         self._group_labels = {}
         self._pending_save = None
@@ -104,8 +106,9 @@ class Capture:
         self._last_shot = None
 
     def _new(self, mode, now):
+        self._reported_complete = False
         self._gaps.clear()
-        self._last_shot = self._pending_save = None
+        self._last_shot = self._shot_identity = self._pending_save = None
         self._group_labels.clear()
         self._data = dict(mode=mode, target="", state="unknown", frame=None,
                           total=None, completed=None, group=None, groups=None,
@@ -124,6 +127,8 @@ class Capture:
 
     def _record_start(self, now):
         d = self._data
+        # A wheel move can arrive even before the previous frame_complete.
+        self._shot_identity = (d["target"], d["group"], d["filter_position"])
         if d["frame"] and d["duration"]:
             if self._last_shot:
                 frame, end = self._last_shot
@@ -161,6 +166,7 @@ class Capture:
         self._group_labels = {k: _filter_label(v) for k, v in _obj(data.get("group_filters")).items()
                               if isinstance(k, str) and k.isdigit() and _filter_label(v)}
         self._label(_explicit_label(data) or self._group_labels.get(str(d["group"])))
+        self._last_filter = (self._wheel, d["filter_name"])
         gap = _num(data.get("frame_gap"))
         if gap is not None and gap < 90:
             self._gaps.append(gap)
@@ -175,6 +181,8 @@ class Capture:
         if kind == "WheelMove" and action == "complete":
             position = _count(event.get("position"))
             name = _explicit_label(event)
+            if position is None and not name:
+                return
             if name and position is not None:
                 self._labels[position] = name
             self._wheel = position
@@ -213,6 +221,10 @@ class Capture:
             self._on_exposure(event, action, state, now)
 
     def _on_sequence(self, event, action, state, now):
+        # Delayed end messages must not turn a cancelled or paused run into a success.
+        if (action in ("complete", "frame_complete") and self._data
+                and self._data["state"] in ("stopped", "failed", "paused")):
+            return
         if (self._data is None or action == "start" or
                 (action == "frame_start" and (not self._sequence or self._data["state"] in _END))):
             self._new("Sequence", now)
@@ -253,17 +265,17 @@ class Capture:
         if not d["filter_name"]:
             d["filter_name"] = self._labels.get(self._wheel)
         planned = self._group_labels.get(str(d["group"]))
-        if planned and (changed or not d["filter_name"]):
+        if planned and not d["filter_name"] and (changed or not self._wheel_moved):
             d["filter_name"] = planned
         self._label(_explicit_label(seq, group, target, event))
         if action == "frame_complete":
-            self._pending_save = (d["target"], d["group"], d["filter_position"])
+            self._pending_save = self._shot_identity or (d["target"], d["group"], d["filter_position"])
         if state in ("paused", "failed", "stopped"):
             self._last_shot = None
         finished = action in ("frame_complete", "complete")
-        if summary or plan or "frame" in event or "total_frame" in event:
+        if summary or plan or "frame" in event or "total_frame" in event or "total_lapse_frame" in event:
             total = _count(event.get("total_frame"), plan.get("total"), d["total"], minimum=1)
-            done = _count(plan.get("lapse"), event.get("frame"), event.get("total_lapse_frame"))
+            done = _count(plan.get("lapse"), event.get("total_lapse_frame"), event.get("frame"))
             d["frame"], d["total"], d["completed"] = _progress(
                 summary, total, done, d["frame"], finished)
         if group:
@@ -296,6 +308,7 @@ class Capture:
             d["mode"] = mode
         if action == "start":
             micros = _num(event.get("exp_us"))
+            old_position = d["filter_position"]
             d.update(started=now, duration=micros / 1_000_000 if micros else None,
                      gain=_num(event.get("gain")), state="exposing",
                      filter_position=_count(event.get("filter_position"), event.get("filter_pos"),
@@ -303,7 +316,7 @@ class Capture:
             if d["filter_position"] != self._wheel:
                 self._wheel = d["filter_position"]
                 d["filter_name"] = (self._labels.get(self._wheel)
-                                    or self._group_labels.get(str(d["group"])))
+                                    or (d["filter_name"] if old_position is None else None))
             self._wheel_moved = False
             self._label(_explicit_label(event))
             self._record_start(now)
@@ -311,6 +324,44 @@ class Capture:
             d["started"] = None
             d["state"] = "between" if self._sequence and action == "complete" else state
         d["updated"] = now
+
+    def take_filter_changes(self, now, wait_for_name=True):
+        """Consume confirmed changes. A wheel move can precede its label by a few events."""
+        position = self._wheel
+        name = self._data["filter_name"] if self._data else self._labels.get(position)
+        old_position, old_name = self._last_filter
+        moved = position is not None and old_position is not None and position != old_position
+        different = name and old_name and name.casefold() != old_name.casefold()
+        changes = []
+        if moved:
+            if self._filter_due is not None:
+                changes.append(None)  # Another move before the previous label arrived.
+            self._filter_due = now + 3
+            self._last_filter = position, name
+        elif name or position is not None:
+            # Learning the first label or slot is silent, including after reconnect.
+            self._last_filter = position, name or old_name
+        if self._filter_due is not None:
+            if name or now >= self._filter_due or not wait_for_name:
+                changes.append(name)
+                self._filter_due = None
+        elif different:
+            changes.append(name)
+        return changes
+
+    def take_autorun_complete(self):
+        """Only a successful sequence can finish an Autorun, once per run."""
+        d = self._data
+        if (not self._sequence or d["mode"] != "Autorun" or self._reported_complete
+                or d["state"] != "complete"):
+            return False
+        if d["total"] is not None:
+            if d["completed"] != d["total"]:
+                return False
+        elif d["groups"] and d["group"] != d["groups"]:
+            return False
+        self._reported_complete = True
+        return True
 
     def snapshot(self, now):
         if self._data is None:

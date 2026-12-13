@@ -27,6 +27,8 @@ from mac_voice import MacVoice
 
 UI = Path(__file__).resolve().parent / "ui"
 APP_ID = "guida-monitor-mac"
+SPOKEN_FILTERS = {"OIII": "oxygen three", "Ha": "hydrogen alpha", "SII": "sulfur two",
+                  "L": "luminance", "R": "red", "G": "green", "B": "blue"}
 DEFAULTS = dict(app.DEFAULT, lingua="en", volume=80, keep_awake=True, location_set=False,
                 support="tripod", counterweight="none")
 LIMITS = {
@@ -345,9 +347,25 @@ class Session:
                     self.capture.ingest(event, now)
                     if kind in ("Sequence", "Exposure"):
                         self.sync_exposure(now)
+                    self.capture_alerts(now)
                     # Do not write target and file paths to the unknown-event log.
                     return
                 s.da_camera(event, raw or json.dumps(event).encode())
+
+    def capture_alerts(self, now):
+        # Called under the session lock by camera events and the background clock.
+        # Consume changes even while muted so resuming cannot replay old alerts.
+        s = self.state
+        speak = s.cfg["voce"] and not s.pausa
+        for name in self.capture.take_filter_changes(now, wait_for_name=speak):
+            s.evento(f"Filter changed to {name}" if name else "Filter changed", "state")
+            if speak:
+                label = SPOKEN_FILTERS.get(name, name)
+                s.voce.di(f"Filter changed to {label}." if label else "Filter changed.", "ding")
+        if self.capture.take_autorun_complete():
+            s.evento("Autorun complete", "ok")
+            if speak:
+                s.voce.di("Autorun complete.", "ding")
 
     def sync_exposure(self, now):
         # Feed the same science exposure to the dashboard and lost-star timer.
@@ -409,6 +427,7 @@ class Session:
                             s.voce.di(warning, "bip")
                     s.resolve_mount()
                     self.sync_exposure(now)
+                    self.capture_alerts(now)
                     s.flip_watch.tick(s, now)
                     s.passo()
                     if s.pier and s.alt is not None and now >= self.next_replay:

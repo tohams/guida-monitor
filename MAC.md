@@ -19,7 +19,7 @@ The **Current run** panel appears when the ASIAIR sends capture events. It shows
 
 **Est. finish** is a local time for the entire run. The estimate uses the current exposure length for all remaining frames and the median of up to seven recent gaps between consecutive exposures. It updates as the pace changes. Future pauses, filter changes, autofocus, meridian flips and different exposure lengths can change the finish time. Paused, finished or stalled runs have no estimate.
 
-The countdown uses the exposure start and duration. Only camera events advance the completed count. **Sequence** means the device has not yet identified the capture mode. A new connection during an exposure may have to wait for the next frame. During a quick Mac service restart the panel can resume an unexpired exposure from the same device, marked **Estimated** until fresh camera data arrives. A camera disconnect clears progress. The panel is read-only and adds no voice alerts.
+The countdown uses the exposure start and duration. Only camera events advance the completed count. **Sequence** means the device has not yet identified the capture mode. A new connection during an exposure may have to wait for the next frame. During a quick Mac service restart the panel can resume an unexpired exposure from the same device, marked **Estimated** until fresh camera data arrives. A camera disconnect clears progress. The panel is read-only.
 
 ## Pointing and Moon angle
 
@@ -31,6 +31,8 @@ The dashboard uses current right ascension, declination and local sidereal time 
 
 ## What is announced
 
+- **Filter changes.** The first filter seen after connecting is silent. When the filter changes, the Mac speaks its name, such as “Filter changed to hydrogen alpha.” OIII and SII are spoken as “oxygen three” and “sulfur two.” L, R, G and B are spoken as luminance, red, green and blue. If only the wheel movement is known, the monitor waits about three seconds for a name, then says “Filter changed” once.
+- **Autorun completion.** The Mac says “Autorun complete” once when ASIAIR confirms the end of the entire Autorun. Individual exposures, intermediate filter groups, the estimated finish time, pauses and cancellations stay silent. Both announcements work with the browser closed and follow the voice and pause settings.
 - Autofocus begins, finishes, fails or loses its completion signal.
 - A predicted meridian flip approaches or comes due when a forecast is set. A reported pier-side change is announced as a possible flip or slew. The monitor looks for 30 seconds of continuous guiding samples before announcing recovery. **Mute for flip** pauses guiding alarms for a manually managed flip. It sends no commands to the mount.
 - Guiding error above the configured RMS threshold, star loss, interrupted guiding, potential dew, and connection loss or recovery. With no exposure in progress the lost-star timeout is at least 150 seconds. The stopped-guiding alarm arms after the first guide frame.
