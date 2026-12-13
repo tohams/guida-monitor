@@ -130,7 +130,7 @@ Just want to look around? Double-click **`Prova con il simulatore.bat`** (it's i
 | **Voice** | Windows speech synthesis, in the program's language |
 | **Internet** | Optional: for searching targets by name, the reference image and the update check |
 
-**Tested with:** ASI585MC Air (built-in ASIAIR) · Sky-Watcher HEQ5 Pro · Askar 103APO · OAG guiding with ASI220MM Air. If you try it on a different setup, let me know in the [issues](https://github.com/dariop96/guida-monitor/issues).
+**Tested with:** ASI585MC Air (built-in ASIAIR) · Sky-Watcher HEQ5 Pro · Askar 103APO · OAG guiding with ASI220MM Air. If you try it on a different setup, let me know in the [issues](https://github.com/dariop96/guida-monitor/issues) or [discussions](https://github.com/dariop96/guida-monitor/discussions).
 
 ## Build from source
 
