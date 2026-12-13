@@ -118,17 +118,80 @@ function indicator(id,label,on){
 }
 const labels={guida:'Guiding',assest:'Settling',pausa:'Alerts paused',flip:'Manual flip',af:'Autofocus',
   lost:'Guide star lost',calib:'Calibrating',ferma:'Guiding stopped',scollegato:'Connecting to ASIAIR',waiting:'Waiting for guiding'};
+const captureStates={starting:'Preparing',exposing:'Exposing',downloading:'Finishing exposure',
+  between:'Between frames',paused:'Paused',complete:'Complete',stopped:'Stopped',failed:'Failed',unknown:'Waiting for camera update'};
+function exposureTime(seconds) {
+  if (seconds==null) return '—';
+  if (seconds>0 && seconds<1) return Math.round(seconds*1000)+' ms';
+  const full=elapsed(seconds);
+  return seconds>=3600?full:full.slice(3);
+}
+function progress(id,value,total) {
+  const known=Number.isFinite(value) && total>0;
+  visible(id,known);
+  if (!known) return;
+  $(id).max=total;
+  $(id).value=Math.max(0,Math.min(total,value));
+}
+function renderRun(s) {
+  const r=s.run;
+  visible('runPanel',!!r);
+  if(!r)return;
+  const finished=['complete','stopped','failed'].includes(r.state);
+  const exposing=r.state==='exposing' && Number.isFinite(r.started);
+  const seconds=exposing?Math.max(0,s.t-r.started):null;
+  const status=captureStates[r.state] || captureStates.unknown;
+  text('runTitle',finished?'Last run':'Current run');
+  text('runMode',r.mode);
+  text('captureState',status);
+  $('captureState').dataset.alert=String(['paused','failed','unknown'].includes(r.state));
+  const kind=r.frame_type?r.frame_type[0].toUpperCase()+r.frame_type.slice(1):'';
+  text('targetLabel',r.target?'Target':'Frame type');
+  text('runTarget',r.target || kind || '—');
+  $('runTarget').title=r.target || '';
+  text('runDetails',[r.target && kind,r.gain!=null?'Gain '+r.gain:'',
+    r.filter_position!=null?'Filter pos. '+r.filter_position:''].filter(Boolean).join(' · '));
+  const withFrames=!!(r.total || r.frame || r.completed!=null);
+  visible('frameInfo',withFrames);
+  $('runBody').classList.toggle('simple',!withFrames);
+  text('frameCount',r.frame?'Frame '+r.frame+(r.total?' of '+r.total:''):r.total?r.total+' frames':'Frames');
+  text('frameDone',r.completed==null?'':r.completed+' complete');
+  progress('runProgress',r.completed,r.total);
+  const group=r.group?'Group '+r.group+(r.groups?' of '+r.groups:''):'';
+  const within=r.group_frame?'Frame '+r.group_frame+(r.group_total?' of '+r.group_total:''):'';
+  text('groupDetails',[group,within].filter(Boolean).join(' · '));
+  const duration=r.duration?exposureTime(r.duration):'';
+  text('shotTime',exposing?[exposureTime(Math.floor(seconds)),duration].filter(Boolean).join(' / '):duration || '—');
+  progress('shotProgress',seconds,r.duration);
+  const left=exposing && r.duration?exposureTime(Math.max(0,Math.ceil(r.duration-seconds)))+' left':'';
+  const details=exposing?[left,r.resumed?'Estimated':r.duration?r.duration+' s':''].filter(Boolean)
+    :[status,clock(r.updated)];
+  text('shotDetails',details.join(' · '));
+  $('shotDetails').title=r.resumed?'Estimated from the exposure start before the monitor reconnected':'';
+}
 function renderSession(){
   const s=session, c=s.camera, m=s.mount, v=state.voice, r=s.rms;
   text('mode',s.demo?'Simulator':'ASIAIR   ·   '+s.cfg.ip);
-  const waiting=!s.n && s.monitor==='ferma';
-  text('monitorState',waiting ? 'Waiting for guiding' : s.monitor==='guida'&&s.livello?'High guiding error':labels[s.monitor] || s.monitor);
-  indicator('guide',s.conn.guida?'Guider connected':'Guider reconnecting',s.conn.guida);
+  renderRun(s);
+  const waiting=s.monitor==='waiting' || (!s.n && s.monitor==='ferma');
+  const looping=s.app_state==='Looping';
+  let headline=s.monitor==='guida' && s.livello?'High guiding error':labels[s.monitor] || s.monitor;
+  // Camera activity can coexist with a looping guider. Preserve any guiding alarm.
+  if(waiting){
+    headline='Waiting for guiding';
+    if(s.run && s.run.state!=='unknown') {
+      const active=['starting','exposing','downloading','between'].includes(s.run.state);
+      headline=s.run.mode+(active?' in progress':' '+captureStates[s.run.state].toLowerCase());
+    }
+  }
+  text('monitorState',headline);
+  indicator('guide',!s.conn.guida?'Guider reconnecting':looping?'Guider looping':'Guider connected',s.conn.guida);
   indicator('camera',s.conn.camera?'Camera connected':'Camera reconnecting',s.conn.camera);
   indicator('power',s.awake?'Mac held awake':'Idle sleep allowed',s.awake);
   const speaking=s.cfg.voce && v.available && !v.muted && !v.error;
   indicator('speech',speaking?(v.speaking?'Speaking':'Voice alerts on'):'Voice alerts off',speaking);
   visible('plotWait',!frames.length);
+  text('plotWait',looping?'Guider looping · No guiding corrections':'Waiting for guide frames');
   visible('connectionHint',s.errors?.length>0);
   text('connectionHint', 'Check the ASIAIR address, Wi-Fi and Local Network access for Python in System Settings. Retrying automatically.');
   text('duration',elapsed(Math.max(0,s.t-s.started)));

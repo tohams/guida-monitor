@@ -21,6 +21,7 @@ import app
 import astro
 import lingua
 import report
+from capture import Capture
 from flip_watch import FlipWatch
 from mac_voice import MacVoice
 
@@ -262,6 +263,8 @@ class Session:
         self.id = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         self.dir = root / ("demo" if demo else "sessions")
         self.awake = None
+        self.capture = Capture()
+        self.resumed_frame = False
         self.next_replay = self.next_frame = self.focus_end = 0
         self.side = "West"
         self.startup_alerted = set()
@@ -319,6 +322,8 @@ class Session:
                         s.flip_manuale.pop("lato_cambiato", None)
                 else:
                     s.camera.clear()
+                    self.capture = Capture()
+                    self.resumed_frame = False
 
     def ingest(self, name, event, raw=b""):
         s = self.state
@@ -334,7 +339,38 @@ class Session:
                         return
                 s.da_guida(event)
             else:
+                kind = event.get("Event")
+                if kind in ("Sequence", "Exposure", "SaveImage", "WheelMove"):
+                    now = time.time()
+                    self.capture.ingest(event, now)
+                    if kind in ("Sequence", "Exposure"):
+                        self.sync_exposure(now)
+                    # Do not write target and file paths to the unknown-event log.
+                    return
                 s.da_camera(event, raw or json.dumps(event).encode())
+
+    def sync_exposure(self, now):
+        # Feed the same science exposure to the dashboard and lost-star timer.
+        # A preview, plate solve or autofocus sub must not reset that timer.
+        run, camera = self.capture.snapshot(now), self.state.camera
+        started = run["started"] if run else None
+        if camera.get("posa_inizio") != started:
+            self.resumed_frame = False
+            camera["posa_inizio"] = started
+            if started is not None:
+                camera.update(posa_s=run["duration"], gain=run["gain"])
+
+    def restore_frame(self, saved):
+        """Allow a short service update to preserve an in-progress exposure."""
+        now = time.time()
+        if (not self.demo and isinstance(saved, dict)
+                and saved.get("ip") == self.state.cfg["ip"]
+                and type(saved.get("time")) in (int, float)
+                and 0 <= now - saved["time"] < 20
+                and self.capture.restore(saved.get("run"), now)):
+            run = self.capture.snapshot(now)
+            self.state.camera.update(posa_inizio=run["started"], posa_s=run["duration"], gain=run["gain"])
+            self.resumed_frame = True
 
     def simulate(self, now):
         """Exercise the real event handlers without network access or telescope control."""
@@ -372,6 +408,7 @@ class Session:
                             s.evento(warning, "warn")
                             s.voce.di(warning, "bip")
                     s.resolve_mount()
+                    self.sync_exposure(now)
                     s.flip_watch.tick(s, now)
                     s.passo()
                     if s.pier and s.alt is not None and now >= self.next_replay:
@@ -390,6 +427,9 @@ class Session:
         with s.lock:
             s.resolve_mount()  # Expire old coordinates even between monitoring ticks.
             data = s.snapshot(frame, event)
+            data["run"] = self.capture.snapshot(data["t"]) if s.connesso_camera else None
+            if data["run"]:
+                data["run"]["resumed"] = self.resumed_frame
             data.pop("notte", None)
             data["mount"].update(latitude=s.mount_lat, pole=s.pole,
                                  source="equatorial" if s.projected else "horizontal" if s.alt is not None else None)
@@ -431,24 +471,34 @@ class Monitor:
         app.BASE = self.root
         self.lock = threading.RLock()
         self.config = self.root / "settings.json"
+        self.handoff = self.root / "inflight.json"
         self.cfg = dict(DEFAULTS)
         self.session = None
         saved = json.loads(self.config.read_text()) if self.config.exists() else {}
         self.cfg.update(validate(saved.get("settings", {})))
         lingua.imposta("en")
         self.voice = MacVoice(self.cfg, capture_dir=capture)
+        frame = None
+        if self.handoff.is_file():
+            try:
+                frame = json.loads(self.handoff.read_text())
+                self.handoff.unlink()
+            except (OSError, ValueError, RecursionError):
+                logging.warning("Could not read last exposure. Waiting for a new camera event.")
         if saved.get("resume") and self.cfg["ip"]:
-            self.start(False, self.cfg["ip"])
+            self.start(False, self.cfg["ip"], frame)
 
     def persist(self, resume):
         atomic_json(self.config, {"settings": {k: self.cfg[k] for k in sorted(KEYS)}, "resume": resume})
 
-    def start(self, demo, ip):
+    def start(self, demo, ip, frame=None):
         if self.session:
             raise ValueError("End the current session first.")
         if not demo:
             self.cfg["ip"] = address(ip)
         session = Session(self.root, self.cfg, self.voice, demo)
+        if frame is not None:
+            session.restore_frame(frame)
         self.persist(not demo)
         self.session = session
         self.voice.muted = not self.cfg["voce"]
@@ -546,6 +596,18 @@ class Monitor:
         with self.lock:
             try:
                 if self.session:
+                    # Only an automatic restart can resume an in-flight frame.
+                    # An explicit End session clears self.session first.
+                    s = self.session.state
+                    with s.lock:
+                        now = time.time()
+                        run = self.session.capture.snapshot(now)
+                        if (not self.session.demo and s.connesso_camera and run
+                                and run["state"] == "exposing" and run["duration"]):
+                            try:
+                                atomic_json(self.handoff, dict(ip=self.cfg["ip"], time=now, run=run))
+                            except OSError:
+                                logging.warning("Could not save the exposure for a service update.")
                     self.session.stop()
             finally:
                 self.voice.close()

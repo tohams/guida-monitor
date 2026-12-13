@@ -56,6 +56,30 @@
     <div class="row indicators"><span id="guide"></span><span id="camera"></span><span id="power"></span><span id="speech"></span><button class="link" id="activeTest">Test voice</button><time id="duration"></time></div>
     <div id="connectionHint" hidden></div>
     <section id="demoPanel" class="row" hidden><b>Simulated data</b><span>Try a spoken event on this Mac.</span><button id="simFocus">Autofocus</button><button id="simFlip">Change pier side</button></section>
+    <article id="runPanel" aria-labelledby="runTitle" hidden>
+      <div class="row runHead">
+        <h2 id="runTitle">Current run</h2>
+        <span id="runMode"></span>
+        <span id="captureState" role="status"></span>
+      </div>
+      <div id="runBody">
+        <div class="runTarget">
+          <small id="targetLabel">Target</small>
+          <strong id="runTarget"></strong>
+          <small id="runDetails"></small>
+        </div>
+        <div id="frameInfo">
+          <div class="row"><b id="frameCount"></b><small id="frameDone"></small></div>
+          <progress id="runProgress" aria-label="Frames completed"></progress>
+          <small id="groupDetails"></small>
+        </div>
+        <div>
+          <div class="row"><b>Exposure</b><span id="shotTime"></span></div>
+          <progress id="shotProgress" aria-label="Exposure elapsed"></progress>
+          <small id="shotDetails"></small>
+        </div>
+      </div>
+    </article>
     <div class="livegrid">
       <article class="plot"><div class="row"><h2>Guiding</h2><div class="row segments" aria-label="Chart range">
         <button data-minutes="2" aria-pressed="true">2m</button><button data-minutes="5">5m</button><button data-minutes="15">15m</button><button data-minutes="30">30m</button></div></div>

@@ -13,6 +13,12 @@ Open [the dashboard on this Mac](http://127.0.0.1:8765/) or double-click **Guida
 
 **Try simulator** works offline without any rig. Trigger **Autofocus** or **Change pier side**. The simulator plays real voice alerts when enabled, keeps its own reports and never automatically resumes. End it before starting a live session.
 
+## Current run
+
+The **Current run** panel appears when the ASIAIR sends capture events. It shows the target, frame type, gain, reported filter wheel position, completed frames, current group and an exposure countdown when available. The filter position is the raw value from the device. A run can be active while the guider is looping. Guiding alerts and the guiding graph still depend on guide frames.
+
+The countdown uses the exposure start and duration. Only camera events advance the completed count. **Sequence** means the device has not yet identified the capture mode. A new connection during an exposure may have to wait for the next frame. During a quick Mac service restart the panel can resume an unexpired exposure from the same device, marked **Estimated** until fresh camera data arrives. A camera disconnect clears progress. The panel is read-only and adds no voice alerts.
+
 ## Pointing and Moon angle
 
 The **Mount** card follows the telescope. Drag to rotate the view, or use the expand button for a closer look. **Reset view** only changes the viewing angle. Pick the equipment in **Settings → Mount preview**. Options include the William Optics CAT 91 WIFD in three finishes, Pier Mount 90 and ZWO AM5 with an optional single black 5 kg counterweight centered on the bar. The model is illustrative and cannot predict clearance.
