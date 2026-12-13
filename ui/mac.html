@@ -55,7 +55,26 @@
     </div>
     <div class="row indicators"><span id="guide"></span><span id="camera"></span><span id="power"></span><span id="speech"></span><button class="link" id="activeTest">Test voice</button><time id="duration"></time></div>
     <div id="connectionHint" hidden></div>
-    <section id="demoPanel" class="row" hidden><b>Simulated data</b><span>Try a spoken event on this Mac.</span><button id="simFocus">Autofocus</button><button id="simFlip">Change pier side</button></section>
+    <section id="demoPanel" class="row" aria-labelledby="simTitle" hidden>
+      <div><b id="simTitle">Simulated data</b><small id="simHint">Play an alert on this Mac.</small></div>
+      <div class="simControls">
+        <button id="simFocus">Autofocus</button>
+        <button id="simFlip">Change pier side</button>
+        <div class="filterPreview" role="group" aria-label="Filter change">
+          <select id="simFilter" aria-label="Filter to preview">
+            <option value="Ha">Ha · Hydrogen alpha</option>
+            <option value="OIII">OIII · Oxygen three</option>
+            <option value="SII">SII · Sulfur two</option>
+            <option value="L">L · Luminance</option>
+            <option value="R">R · Red</option>
+            <option value="G">G · Green</option>
+            <option value="B">B · Blue</option>
+          </select>
+          <button id="simChangeFilter">Change filter</button>
+        </div>
+        <button id="simAutorun">Complete Autorun</button>
+      </div>
+    </section>
     <article id="runPanel" aria-labelledby="runTitle" hidden>
       <div class="row runHead">
         <h2 id="runTitle">Current run</h2>

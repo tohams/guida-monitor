@@ -217,6 +217,8 @@ function renderSession(){
   text('duration',elapsed(Math.max(0,s.t-s.started)));
   text('pause',s.monitor==='pausa'?'Resume alerts':'Pause alerts');
   visible('demoPanel',s.demo);
+  if(s.demo)text('simHint',s.monitor==='pausa'?'Resume alerts to hear previews.':
+    !s.cfg.voce?'Turn on voice alerts in Settings.':'Play an alert on this Mac.');
   $('simFocus').disabled=!!s.af_da;
   for (const [id, value] of Object.entries({rms:r?.tot,ra:r?.ra,dec:r?.dec,limit:s.soglia}))
     text(id,fmt(value,2,'″'));
@@ -414,6 +416,8 @@ $('confirmEnd').onclick=async()=>{
 $('save').onclick=async()=>{if(await action('report'))toast('Report saved in Reports');};
 $('simFocus').onclick=()=>action('focus');
 $('simFlip').onclick=()=>action('side');
+$('simChangeFilter').onclick=()=>action('filter',{filter:$('simFilter').value});
+$('simAutorun').onclick=()=>action('autorun');
 $('manual').onclick=()=>action('flip');
 $('pause').onclick=()=>action('pause');
 $('target').onclick=()=>session.cfg.location_set?action('target',{clear:!!session.oggetto}):showSettings();

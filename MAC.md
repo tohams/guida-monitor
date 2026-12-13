@@ -11,7 +11,9 @@ Open [the dashboard on this Mac](http://127.0.0.1:8765/) or double-click **Guida
 5. Close the tab or quit the browser. Stay logged in and leave the Mac powered with the lid open. The display may sleep. **Keep Mac awake** uses an idle-sleep assertion for the active session. It cannot override forced sleep, lid closure, shutdown or lost power.
 6. Return to the dashboard and choose **End session** to stop monitoring, release idle sleep prevention and save the report. **Save report** updates the same report while monitoring continues. View up to 100 recent sessions in **Reports**.
 
-**Try simulator** works offline without any rig. Trigger **Autofocus** or **Change pier side**. The simulator plays real voice alerts when enabled, keeps its own reports and never automatically resumes. End it before starting a live session.
+**Try simulator** works offline without any rig. Choose a filter and click **Change filter** to hear its announcement. Click **Complete Autorun** to hear the completion alert immediately and see the finished sample run. You can replay either alert as often as you like, in any order. **Autofocus** and **Change pier side** are also available.
+
+The simulator uses the same voice, volume and pause settings as live monitoring. It keeps its own reports and never automatically resumes. End it before starting a live session.
 
 ## Current run
 

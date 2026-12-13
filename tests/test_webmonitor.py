@@ -253,6 +253,88 @@ class WebMonitorTests(unittest.TestCase):
         self.assertEqual({e["url"] for e in self.monitor.history()},
                          {url, f"/reports/sessions/report_{old.id}.html"})
 
+    def test_simulator_filter_preview_speaks_each_request_even_for_same_filter(self):
+        session = self.start(demo=True)
+        choices = [("Ha", "hydrogen alpha"), ("Ha", "hydrogen alpha"),
+                   ("OIII", "oxygen three"), ("SII", "sulfur two"), ("L", "luminance"),
+                   ("R", "red"), ("G", "green"), ("B", "blue")]
+        with session.state.lock:
+            for label, spoken in choices:
+                self.command("filter", filter=label)
+                self.assertEqual(self.monitor.voice.messages[-1], (f"Filter changed to {spoken}.", "ding"))
+            session.capture_alerts(time.time() + 10)
+            self.assertEqual(self.monitor.voice.messages,
+                             [(f"Filter changed to {name}.", "ding") for _, name in choices])
+            timeline = [e["testo"] for e in session.state.tutti_eventi]
+            self.assertEqual(timeline[-len(choices):], [f"Filter changed to {label}" for label, _ in choices])
+
+    def test_simulator_autorun_and_filter_previews_play_independently(self):
+        session = self.start(demo=True)
+        with session.state.lock:
+            self.command("autorun")
+            self.command("autorun")
+            self.command("filter", filter="Ha")
+            self.command("autorun")
+            session.capture_alerts(time.time() + 10)
+            done = ("Autorun complete.", "ding")
+            self.assertEqual(self.monitor.voice.messages,
+                             [done, done, ("Filter changed to hydrogen alpha.", "ding"), done])
+            timeline = [e["testo"] for e in session.state.tutti_eventi]
+            self.assertEqual(timeline[-4:], ["Autorun complete", "Autorun complete",
+                                            "Filter changed to Ha", "Autorun complete"])
+            run = session.snapshot(0, 0)["run"]
+            self.assertEqual((run["mode"], run["state"]), ("Autorun", "complete"))
+            self.assertGreater(run["total"], 0)
+            self.assertEqual(run["completed"], run["total"])
+
+    def test_simulator_previews_log_while_paused_or_muted_without_replaying(self):
+        session = self.start(demo=True)
+
+        def preview_both():
+            self.assertTrue(self.monitor.voice.muted)
+            self.command("filter", filter="OIII")
+            self.command("autorun")
+            timeline = [e["testo"] for e in session.state.tutti_eventi]
+            self.assertEqual(timeline[-2:], ["Filter changed to OIII", "Autorun complete"])
+            self.assertFalse(self.monitor.voice.messages)
+
+        with session.state.lock:
+            self.command("pause")
+            preview_both()
+            self.command("pause")
+            session.capture_alerts(time.time() + 10)
+            self.assertFalse(self.monitor.voice.messages)
+            self.monitor.command("settings", {"voce": False})
+            preview_both()
+            self.monitor.command("settings", {"voce": True})
+            session.capture_alerts(time.time() + 10)
+            self.assertFalse(self.monitor.voice.messages)
+            self.command("autorun")
+            self.assertEqual(self.monitor.voice.messages, [("Autorun complete.", "ding")])
+
+    def test_simulator_rejects_missing_or_invalid_filter_names(self):
+        session = self.start(demo=True)
+        with session.state.lock:
+            before = session.state.ne
+            for fields in ({}, {"filter": ""}, {"filter": "unsupported"}, {"filter": None},
+                           {"filter": 1}, {"filter": []}, {"filter": {}}):
+                with self.subTest(fields=fields), self.assertRaises(ValueError):
+                    self.command("filter", **fields)
+            self.assertEqual(session.state.ne, before)
+            self.assertFalse(self.monitor.voice.messages)
+
+    def test_filter_and_autorun_previews_cannot_inject_live_events(self):
+        session = self.start()
+        with session.state.lock:
+            before = session.state.ne
+            with self.assertRaises(ValueError):
+                self.command("filter", filter="Ha")
+            with self.assertRaises(ValueError):
+                self.command("autorun")
+            self.assertEqual(session.state.ne, before)
+            self.assertIsNone(session.snapshot(0, 0)["run"])
+            self.assertFalse(self.monitor.voice.messages)
+
     def test_simulation_never_persists_demo_coordinates_or_auto_resumes(self):
         self.monitor.command("settings", {"ip": self.ip, "lat": 39.5, "lon": -90.2,
                                           "location_set": True})

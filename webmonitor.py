@@ -390,6 +390,31 @@ class Session:
             self.state.camera.update(posa_inizio=run["started"], posa_s=run["duration"], gain=run["gain"])
             self.resumed_frame = True
 
+    def simulate_filter(self, name):
+        """Replay a wheel change, including when previewing the same label again."""
+        filters = tuple(SPOKEN_FILTERS)
+        if name not in filters:
+            raise ValueError("Choose a simulator filter.")
+        slot = filters.index(name)
+        # Each preview has its own silent starting position. The second event
+        # follows the normal change detector and speech path.
+        self.ingest("camera", dict(Event="Sequence", state="reset"))
+        for index in ((slot - 1) % len(filters), slot):
+            self.ingest("camera", dict(Event="WheelMove", state="complete",
+                                       position=index, filter_name=filters[index]))
+
+    def simulate_autorun(self):
+        """Fast-forward an independent example to the last frame, with no timer."""
+        self.ingest("camera", dict(Event="Sequence", state="start"))
+        self.ingest("camera", dict(Event="Sequence", state="frame_start", frame_type="light",
+                                   target={"current_name": "Simulated field"},
+                                   frame_summary={"current_index": 6, "complete_num": 5, "total": 6}))
+        self.ingest("camera", dict(Event="Exposure", state="start", page="autosave", exp_us=60000000))
+        self.ingest("camera", dict(Event="Exposure", state="complete", page="autosave"))
+        self.ingest("camera", dict(Event="Sequence", state="frame_complete",
+                                   frame_summary={"complete_num": 6, "total": 6}))
+        self.ingest("camera", dict(Event="Sequence", state="complete"))
+
     def simulate(self, now):
         """Exercise the real event handlers without network access or telescope control."""
         if self.focus_end and now >= self.focus_end:
@@ -599,6 +624,10 @@ class Monitor:
                     session.focus_end = time.time() + 7
                 elif action == "side" and session.demo:
                     session.side = "East" if session.side == "West" else "West"
+                elif action == "filter" and session.demo:
+                    session.simulate_filter(args.get("filter"))
+                elif action == "autorun" and session.demo:
+                    session.simulate_autorun()
                 else:
                     raise ValueError("Unknown command.")
             return {}
