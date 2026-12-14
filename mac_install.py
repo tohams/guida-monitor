@@ -2,6 +2,7 @@
 """Install Guida Monitor as a per-user macOS LaunchAgent, or manage an existing install."""
 
 import argparse
+import hashlib
 import http.client
 import json
 import os
@@ -22,6 +23,7 @@ RUNTIME = ("webmonitor.py", "app.py", "capture.py", "optics.py", "flip_watch.py"
 WEB_ASSETS = ("mac.html", "mac.css", "mac.js", "mount3d.js", "red-snake.png")
 SOURCE = Path(__file__).resolve().parent
 MARKER = ".guida-monitor-service"
+READER = "Red Snake Reader"
 
 
 def healthy():
@@ -75,6 +77,62 @@ def write_atomic(path, data):
             tmp.replace(path)
         finally:
             tmp.unlink(missing_ok=True)
+
+
+def stage_reader(staged, installed):
+    """Preserve the helper's signed identity across dashboard-only updates."""
+    source = SOURCE / "ASIAIRReader.m"
+    metadata = plistlib.dumps({
+        "CFBundleName": READER,
+        "CFBundleExecutable": READER,
+        "CFBundleIdentifier": "local.redsnake.observatory.reader",
+        "CFBundlePackageType": "APPL",
+        "CFBundleVersion": "1",
+        "CFBundleShortVersionString": "1.0",
+        "LSUIElement": True,
+        "NSAccessibilityUsageDescription":
+            "Read the displayed focuser position and active filter in ASIAIR when monitoring starts.",
+        "ReaderSourceSHA256": hashlib.sha256(source.read_bytes()).hexdigest(),
+    })
+    bundle = staged / (READER + ".app")
+    current = installed / bundle.name
+    info = Path("Contents/Info.plist")
+    binary = Path("Contents/MacOS") / READER
+    verify = ["/usr/bin/codesign", "--verify", "--strict", str(bundle)]
+    if (current.is_dir() and not current.is_symlink()
+            and not any(path.is_symlink() for path in current.rglob("*"))
+            and (current / info).is_file() and (current / info).read_bytes() == metadata
+            and os.access(current / binary, os.X_OK)):
+        shutil.copytree(current, bundle, symlinks=True)
+        if subprocess.run(verify, capture_output=True).returncode == 0:
+            return
+        shutil.rmtree(bundle)
+
+    # Check for a selected developer directory before invoking the clang shim,
+    # which could otherwise prompt for installation of the Command Line Tools.
+    try:
+        tools = subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True)
+        available = tools.returncode == 0
+    except FileNotFoundError:
+        available = False
+    if not available:
+        print("Command Line Tools unavailable. Installing without Red Snake Reader. "
+              "Automatic readings from the ASIAIR window will be unavailable.", file=sys.stderr)
+        return
+
+    (bundle / binary).parent.mkdir(parents=True)
+    (bundle / info).write_bytes(metadata)
+    commands = [
+        ["/usr/bin/clang", "-fobjc-arc", "-framework", "AppKit", "-framework", "ApplicationServices",
+         "-O2", str(source), "-o", str(bundle / binary)],
+        ["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", str(bundle)],
+        verify,
+    ]
+    for command in commands:
+        result = subprocess.run(command, capture_output=True, text=True)
+        if result.returncode:
+            detail = result.stderr.strip() or result.stdout.strip()
+            raise RuntimeError(f"Could not build {READER} with {command[0]}. {detail}")
 
 
 class Installer:
@@ -171,6 +229,7 @@ class Installer:
                 asset = staged / "ui" / name
                 if not asset.is_file() or not asset.stat().st_size:
                     raise RuntimeError(f"Missing or empty dashboard file ui/{name}")
+            stage_reader(staged, self.service)
             (staged / MARKER).write_text(LABEL)
             self.stop()
             if self.service.exists():

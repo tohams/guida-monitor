@@ -278,11 +278,12 @@ function renderDemo(s){
 }
 function renderOptics(s){
   const o=s.optics || {};
-  const waiting=s.conn.camera?'Awaiting ASIAIR':'Camera offline';
+  const waiting=!s.conn.camera?'Camera offline':o.reader==='reading'?'Reading ASIAIR…':'Awaiting ASIAIR';
+  const sources={app:'Recorded',asiair:'ASIAIR app',sample:'AF sample',autofocus:'Autofocus'};
   const detail=(when,source)=>{
     if(!when)return waiting;
     if(s.demo)return 'Simulated';
-    return (source==='app'?'Recorded':source==='sample'?'AF sample':source==='autofocus'?'Autofocus':'Reported')+' · '+clock(when);
+    return (sources[source] || 'Reported')+' · '+clock(when);
   };
   const hasSteps=Number.isInteger(o.focus_position);
   text('focusPosition',hasSteps?o.focus_position.toLocaleString():'—');
@@ -296,10 +297,24 @@ function renderOptics(s){
     [o.filter_name && slot,detail(o.filter_at,o.filter_source)].filter(Boolean).join(' · '));
   const manual=s.conn.camera && !s.demo;
   const f=$('readingsForm').elements;
-  f.position.disabled=!manual || !!(s.af_da || o.focus_moving || o.focus_source && o.focus_source!=='app');
-  f.filter.disabled=!manual || !!(o.filter_moving || o.filter_source && o.filter_source!=='app');
+  const device=source=>source && source!=='app' && source!=='asiair';
+  f.position.disabled=!manual || !!(s.af_da || o.focus_moving || device(o.focus_source));
+  f.filter.disabled=!manual || !!(o.filter_moving || device(o.filter_source));
   visible('noteReadings',!f.position.disabled || !f.filter.disabled);
   if(f.position.disabled && f.filter.disabled && $('readings').open)$('readings').close();
+  const missingFocus=!hasSteps && !f.position.disabled;
+  const missingWheel=!slot && !o.filter_name && !f.filter.disabled;
+  const retry=!!o.reader && o.reader!=='reading' && (missingFocus || missingWheel);
+  visible('readerNotice',retry);
+  if(retry){
+    const hints={
+      closed:'Open ASIAIR on this Mac and connect to the same device.',
+      permission:'Enable Red Snake Reader in System Settings → Privacy & Security → Accessibility, then try again.',
+      ambiguous:'Leave one ASIAIR imaging window open on this Mac.'
+    };
+    text('readerStatus',hints[o.reader] || (missingFocus ? 'Open the Focuser panel on the ASIAIR imaging screen.' :
+      'Show the filter label on the ASIAIR imaging screen.'));
+  }
 }
 function renderSession(){
   const s=session, c=s.camera, m=s.mount, v=state.voice, r=s.rms;
@@ -497,6 +512,7 @@ for(const b of document.querySelectorAll('[data-minutes]')) b.onclick=()=>{
   for(const option of document.querySelectorAll('[data-minutes]')) option.setAttribute('aria-pressed',String(option===b));
   plot();
 };
+$('readApp').onclick=()=>action('readapp');
 $('noteReadings').onclick=()=>{
   const f=$('readingsForm');
   f.reset();

@@ -20,7 +20,7 @@ _FILTERS = {"O": "OIII", "H": "Ha", "S": "SII", "HA": "Ha", "OIII": "OIII", "SII
             "L": "L", "R": "R", "G": "G", "B": "B"}
 
 
-def _filter_label(value):
+def filter_label(value):
     if not isinstance(value, str):
         return None
     value = value.strip()
@@ -33,7 +33,7 @@ def _filter_label(value):
 def _explicit_label(*parts):
     for obj in parts:
         for key in ("filter_name", "filter_label", "filterName", "filter"):
-            label = _filter_label(obj.get(key))
+            label = filter_label(obj.get(key))
             if label:
                 return label
     return None
@@ -131,7 +131,7 @@ class Capture:
         """Replace the slot-name table without moving the wheel or starting a run."""
         if not isinstance(names, list):
             return False
-        self._filter_names = {i: _filter_label(value) for i, value in enumerate(names)}
+        self._filter_names = {i: filter_label(value) for i, value in enumerate(names)}
         position, _ = self._active
         if position is not None:
             self._active = position, self._slot_name(position)
@@ -141,7 +141,7 @@ class Capture:
 
     def observe_filter(self, position, name=None):
         """Accept a confirmed wheel reading. An unchanged poll is not a move."""
-        label = _filter_label(name)
+        label = filter_label(name)
         slot = _count(position)
         if slot is None and (position is not None or not label):
             return False
@@ -224,8 +224,8 @@ class Capture:
         for key in ("completed", "filter_position"):
             d[key] = _count(data.get(key))
         d["filter_name"] = self._slot_name(d["filter_position"])
-        self._group_labels = {k: _filter_label(v) for k, v in _obj(data.get("group_filters")).items()
-                              if isinstance(k, str) and k.isdigit() and _filter_label(v)}
+        self._group_labels = {k: filter_label(v) for k, v in _obj(data.get("group_filters")).items()
+                              if isinstance(k, str) and k.isdigit() and filter_label(v)}
         self._label(_explicit_label(data) or self._group_labels.get(str(d["group"])))
         self._last_filter = self._active
         gap = _num(data.get("frame_gap"))

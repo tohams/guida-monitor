@@ -39,7 +39,13 @@ The card above **Guiding** stays visible between exposures. Focuser position is 
 
 In **Settings → Filter wheel**, enter one letter per slot in order. For example, `LRGBSHO` assigns SII, Ha and OIII to slots 5, 6 and 7. Leave the field blank to use the wheel's reported names or labels learned from captures.
 
-Some ASIAIR versions send readings only when the equipment changes. **Reported** gives the time an update reached the monitor. If the card is still waiting, the pencil lets you copy either reading from the ASIAIR app. **Recorded** marks a value you entered on the Mac. The next device reading takes precedence. A camera disconnect clears both values. Recording a value does not move equipment or trigger a voice alert.
+Some ASIAIR versions send readings only when equipment changes. To fill in the initial values, open ASIAIR on this Mac, connect it to the same device as the monitor and show the **Focuser** panel on its imaging screen. Keep the wheel label visible in the toolbar. The reader cannot verify the device address from these labels.
+
+When the live camera feed connects or reconnects, the Mac service runs **Red Snake Reader** once in the background. It reads the two labels from one ASIAIR window and exits. The browser can be closed. The reader never clicks controls, takes screenshots or launches ASIAIR. The simulator skips it.
+
+If macOS needs permission, select **Read ASIAIR**, then enable **Red Snake Reader** in **System Settings → Privacy & Security → Accessibility**. Select **Read ASIAIR** again to fill in missing values without restarting the session. A new build of the reader may require fresh permission. You can revoke it in the same settings and still receive equipment updates.
+
+**ASIAIR app** marks an automatic reading. **Reported** marks a direct update from the equipment. Use the pencil to enter a missing value or correct an app reading manually. **Recorded** marks a manual entry. Device readings take precedence. Initial readings are silent, and a camera disconnect clears both values.
 
 ## Pointing and Moon angle
 
@@ -60,7 +66,9 @@ The dashboard uses current right ascension, declination and local sidereal time 
 
 ## Installation and service controls
 
-Requires macOS and Python 3.9 or newer. No pip install is necessary. From this checkout, double-click **Install Guida Monitor.command**, or use the commands below in Terminal. Installing again updates the service and can split an active session into two reports. End the session before upgrading when practical.
+Requires macOS and Python 3.9 or newer. No pip install is necessary. The installer uses Apple's Command Line Tools to build and locally sign the optional ASIAIR reader. If the tools are missing, the monitor still installs with manual entry and direct equipment updates. Run `xcode-select --install` and reinstall to add the reader.
+
+From this checkout, double-click **Install Guida Monitor.command**, or use the commands below in Terminal. Installing again updates the service and can split an active session into two reports. End the session before upgrading when practical.
 
 ~~~sh
 python3 -B mac_install.py install

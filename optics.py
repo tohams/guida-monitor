@@ -15,11 +15,15 @@ def focus_point(point):
 
 class Optics:
     def __init__(self):
+        self.reader = None
+        self.reader_skip = set()
         self.focus_position = self.focus_at = self.focus_source = None
         self.clear_filter()
         self.focus_moving = False
 
     def clear_filter(self):
+        if self.reader == "reading":
+            self.reader_skip.add("wheel")
         self.filter_at = self.filter_source = None
         self.filter_moving = False
         self.app_filter = None
@@ -53,6 +57,8 @@ class Optics:
                     self.focus(last[0], now, "autofocus")
             return dict(event, result=result)
         elif kind in ("CloseEAF", "OpenEAF") and state == "complete":
+            if self.reader == "reading":
+                self.reader_skip.add("focus")
             self.focus_position = self.focus_at = self.focus_source = None
             self.focus_moving = False
         elif kind in ("Exposure", "SaveImage"):
@@ -80,4 +86,4 @@ class Optics:
                     focus_moving=self.focus_moving, filter_moving=self.filter_moving,
                     filter_name=None if self.filter_moving else label,
                     filter_position=None if self.filter_moving else position,
-                    filter_at=self.filter_at, filter_source=self.filter_source)
+                    filter_at=self.filter_at, filter_source=self.filter_source, reader=self.reader)

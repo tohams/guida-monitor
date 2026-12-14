@@ -11,6 +11,7 @@ import re
 import signal
 import socket
 import subprocess
+import tempfile
 import threading
 import time
 from datetime import datetime
@@ -21,12 +22,13 @@ import app
 import astro
 import lingua
 import report
-from capture import Capture
+from capture import Capture, filter_label
 from flip_watch import FlipWatch
 from mac_voice import MacVoice
 from optics import Optics, steps
 
 UI = Path(__file__).resolve().parent / "ui"
+APP_READER = UI.parent / "Red Snake Reader.app"
 APP_ID = "guida-monitor-mac"
 SPOKEN_FILTERS = {"OIII": "oxygen three", "Ha": "hydrogen alpha", "SII": "sulfur two",
                   "L": "luminance", "R": "red", "G": "green", "B": "blue"}
@@ -35,6 +37,25 @@ DEMO_WHEEL = ("L", "R", "G", "B", "SII", "Ha", "OIII")
 DEMO_PER_FILTER = 2
 DEMO_SECONDS = 4
 DEMO_DITHER_SECONDS = 2
+
+
+def read_asiair_app(*, request=False):
+    """Launch the signed reader with its own macOS permissions, independently of the browser."""
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "result"
+            output.touch(mode=0o600)
+            cmd = ["/usr/bin/open", "-n", "-g", "-j", "-W", "--stdout", str(output), str(APP_READER)]
+            if request:
+                cmd.extend(["--args", "--request"])
+            subprocess.run(cmd, check=True, timeout=8, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            with output.open("rb") as stream:
+                result = json.loads(stream.read(1024))
+            if isinstance(result, dict):
+                return result
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    return {"status": "unavailable"}
 
 
 def demo_schedule():
@@ -377,6 +398,39 @@ class Session:
         self.optics = Optics()
         self.capture.set_filter_names(list(DEMO_WHEEL if self.demo else self.state.cfg.get("filter_order", "")))
 
+    def start_app_read(self, *, request=False):
+        """Start once per camera connection or on an explicit retry, under the session lock."""
+        s, o = self.state, self.optics
+        if self.demo or not s.connesso_camera or self.done.is_set() or o.reader == "reading":
+            return
+        if not APP_READER.is_dir():
+            return
+        o.reader = "reading"
+        o.reader_skip.clear()
+
+        def read():
+            result = read_asiair_app(request=True) if request else read_asiair_app()
+            with s.lock:
+                if self.done.is_set() or self.optics is not o or not s.connesso_camera:
+                    return
+                status = result.get("status")
+                if status != "ok":
+                    o.reader = status if status in ("permission", "closed", "ambiguous") else "unavailable"
+                    return
+                position, label = steps(result.get("position")), filter_label(result.get("filter"))
+                if label not in DEMO_WHEEL:
+                    label = None
+                # A device event or manual entry may have arrived during the read.
+                if (o.focus_source is not None or o.focus_moving or s.af or "focus" in o.reader_skip):
+                    position = None
+                if o.filter_source is not None or o.filter_moving or "wheel" in o.reader_skip:
+                    label = None
+                self.apply_readings(position, label, "asiair")
+                known = int(o.focus_source is not None) + int(o.filter_source is not None)
+                o.reader = ("unavailable", "partial", "ok")[known]
+
+        threading.Thread(target=read, name="asiair-reader", daemon=True).start()
+
     def optics_reply(self, method, result, requested_at):
         """A matched status reply never establishes the camera connection by itself."""
         with self.state.lock:
@@ -384,7 +438,7 @@ class Session:
                 return False
             o, now = self.optics, time.time()
             if method == "get_focuser_info" and isinstance(result, dict):
-                if o.focus_at and o.focus_at > requested_at:
+                if o.focus_source not in ("app", "asiair") and o.focus_at and o.focus_at > requested_at:
                     return True
                 if result.get("state") in ("close", "closed", "disconnected"):
                     o.focuser_event(dict(Event="CloseEAF", state="complete"), now)
@@ -396,7 +450,8 @@ class Session:
                 if not self.state.cfg.get("filter_order"):
                     self.capture.set_filter_names(result.get("names"))
             if method == "get_wheel_position":
-                if o.filter_moving or (o.filter_at and o.filter_at > requested_at):
+                if o.filter_moving or (o.filter_source not in ("app", "asiair") and
+                                       o.filter_at and o.filter_at > requested_at):
                     return True
                 if self.capture.observe_filter(result):
                     o.filter_at, o.filter_source, o.app_filter = now, "wheel", None
@@ -413,15 +468,18 @@ class Session:
                 (label is not None and label not in DEMO_WHEEL)):
             raise ValueError("Check the ASIAIR connection and readings.")
         o = self.optics
-        if (position is not None and (o.focus_source not in (None, "app") or o.focus_moving or self.state.af)
-                or label is not None and (o.filter_source not in (None, "app") or o.filter_moving)):
+        if (position is not None and (o.focus_source not in (None, "app", "asiair") or o.focus_moving or self.state.af)
+                or label is not None and (o.filter_source not in (None, "app", "asiair") or o.filter_moving)):
             raise ValueError("New hardware data arrived. Check the latest readings.")
-        now = time.time()
+        self.apply_readings(position, label, "app")
+
+    def apply_readings(self, position, label, source):
+        o, now = self.optics, time.time()
         if position is not None:
-            o.focus(position, now, "app")
+            o.focus(position, now, source)
         if label is not None:
             o.app_filter = (self.capture.initial_filter(label), label)
-            o.filter_at, o.filter_source = now, "app"
+            o.filter_at, o.filter_source = now, source
 
     def link(self, name, connected):
         s = self.state
@@ -432,6 +490,8 @@ class Session:
             setattr(s, key, connected)
             if connected:
                 s.conn_su(name)
+                if name == "camera":
+                    self.start_app_read()
             else:
                 s.conn_giu(name)
                 if name == "guida":
@@ -880,6 +940,8 @@ class Monitor:
                     raise ValueError("Stop the simulated Autorun first.")
                 if action == "readings":
                     session.note_readings(args)
+                elif action == "readapp":
+                    session.start_app_read(request=session.optics.reader == "permission")
                 elif action == "pause":
                     s.pausa = not s.pausa
                     self.voice.muted = s.pausa or not s.cfg["voce"]
