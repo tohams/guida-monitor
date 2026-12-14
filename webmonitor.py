@@ -24,12 +24,14 @@ import report
 from capture import Capture
 from flip_watch import FlipWatch
 from mac_voice import MacVoice
+from optics import Optics, steps
 
 UI = Path(__file__).resolve().parent / "ui"
 APP_ID = "guida-monitor-mac"
 SPOKEN_FILTERS = {"OIII": "oxygen three", "Ha": "hydrogen alpha", "SII": "sulfur two",
                   "L": "luminance", "R": "red", "G": "green", "B": "blue"}
 DEMO_FILTERS = ("L", "OIII", "Ha", "SII")
+DEMO_WHEEL = ("L", "R", "G", "B", "SII", "Ha", "OIII")
 DEMO_PER_FILTER = 2
 DEMO_SECONDS = 4
 DEMO_DITHER_SECONDS = 2
@@ -54,7 +56,7 @@ def demo_schedule():
 
 DEMO_SCHEDULE = tuple(demo_schedule())
 DEMO_DURATION = sum(seconds for _, seconds in DEMO_SCHEDULE)
-DEFAULTS = dict(app.DEFAULT, lingua="en", volume=80, keep_awake=True, location_set=False,
+DEFAULTS = dict(app.DEFAULT, lingua="en", volume=80, keep_awake=True, location_set=False, filter_order="",
                 support="tripod", counterweight="none")
 LIMITS = {
     "volume": (5, 100), "soglia": (0.1, 10), "conferma_s": (0, 600), "ripeti_s": (10, 3600),
@@ -69,7 +71,7 @@ OPTIONS = {
     "counterweight": ("none", "black5"),
 }
 SWITCHES = {"voce", "condensa_on", "keep_awake", "location_set"}
-KEYS = set(LIMITS) | set(OPTIONS) | SWITCHES | {"ip"}
+KEYS = set(LIMITS) | set(OPTIONS) | SWITCHES | {"ip", "filter_order"}
 NETWORKS = [ipaddress.ip_network(n) for n in
             ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16")]
 
@@ -93,6 +95,11 @@ def validate(values):
             clean[k] = v
         elif k == "ip" and isinstance(v, str):
             clean[k] = address(v) if v else ""
+        elif k == "filter_order" and isinstance(v, str):
+            order = re.sub(r"[,\s]", "", v).upper()
+            if not re.fullmatch("[LRGBSHO]{0,12}", order):
+                raise ValueError("Use L, R, G, B, S, H or O in wheel order.")
+            clean[k] = order
         elif k in OPTIONS and v in OPTIONS[k]:
             clean[k] = v
         elif k in LIMITS and type(v) in (int, float) and LIMITS[k][0] <= v <= LIMITS[k][1]:
@@ -162,6 +169,17 @@ class Stream(threading.Thread):
         guide = self.name == "guida"
         heartbeat = last + 8
         next_location = 0
+        # Only continue polling getters that actually reply. Event-only firmware
+        # receives one initial read per getter and the usual connection checks.
+        queries, supported = {}, set()
+        checked_optics = False
+
+        def ask(method):
+            nonlocal request_id
+            request_id += 1
+            queries[request_id] = (method, time.time())
+            conn.sendall((json.dumps(dict(method=method, params=[], id=request_id)) + "\r\n").encode())
+
         while not self.run_state.done.is_set():
             now = time.monotonic()
             if now - last > (20 if guide else 60):
@@ -182,6 +200,10 @@ class Stream(threading.Thread):
                 request_id += 1
                 line = json.dumps({"method": "test_connection", "id": request_id}) + "\r\n"
                 conn.sendall(line.encode())
+                queries.clear()
+                for method in sorted(supported):
+                    ask(method)
+                supported.clear()
                 heartbeat = now + 8
             try:
                 block = conn.recv(65536)
@@ -198,10 +220,22 @@ class Stream(threading.Thread):
                     event = parse_line(raw)
                     # A keepalive reply is not telemetry or proof of a fresh camera feed.
                     if not guide and "Event" not in event:
+                        query = queries.pop(event.get("id"), None)
+                        if (query and event.get("method", query[0]) == query[0]
+                                and not event.get("error") and event.get("code", 0) == 0
+                                and self.run_state.optics_reply(query[0], event.get("result"), query[1])):
+                            if query[0] in ("get_focuser_info", "get_wheel_position"):
+                                supported.add(query[0])
                         continue
                     if not ("Event" in event or "jsonrpc" in event):
                         continue
                     self.run_state.ingest(self.name, event, raw)
+                    if not guide and not checked_optics and event.get("Event") == "Version":
+                        checked_optics = True
+                        ask("get_focuser_info")
+                        if not self.run_state.state.cfg.get("filter_order"):
+                            ask("get_wheel_setting")
+                        ask("get_wheel_position")
                     self.error = ""
                     last = time.monotonic()
                 except (ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError, RecursionError):
@@ -290,7 +324,6 @@ class Session:
         self.id = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         self.dir = root / ("demo" if demo else "sessions")
         self.awake = None
-        self.capture = Capture()
         self.resumed_frame = False
         self.next_replay = self.next_frame = self.focus_end = 0
         self.demo_next_at = None
@@ -302,6 +335,12 @@ class Session:
         if demo:
             cfg = dict(cfg, ip="", lat=45., lon=10., location_set=True)
         self.state = s = MountState(cfg, voice, session_path=self.dir / f"sessione_{self.id}.csv")
+        self.reset_camera()
+        if demo:
+            self.optics.focus(5940, time.time(), "focuser")
+            self.capture.observe_filter(0, "L")
+            self.optics.filter_at = time.time()
+            self.optics.filter_source = "wheel"
         s.replay = []
         s.flip_watch = FlipWatch()
         s.voce_controllata = True
@@ -333,6 +372,57 @@ class Session:
                 self.awake.wait()
             self.awake = None
 
+    def reset_camera(self):
+        self.capture = Capture()
+        self.optics = Optics()
+        self.capture.set_filter_names(list(DEMO_WHEEL if self.demo else self.state.cfg.get("filter_order", "")))
+
+    def optics_reply(self, method, result, requested_at):
+        """A matched status reply never establishes the camera connection by itself."""
+        with self.state.lock:
+            if self.done.is_set() or not self.state.connesso_camera:
+                return False
+            o, now = self.optics, time.time()
+            if method == "get_focuser_info" and isinstance(result, dict):
+                if o.focus_at and o.focus_at > requested_at:
+                    return True
+                if result.get("state") in ("close", "closed", "disconnected"):
+                    o.focuser_event(dict(Event="CloseEAF", state="complete"), now)
+                    return False
+                if o.focus(result.get("position"), now, "focuser"):
+                    o.focus_moving = result.get("state") == "moving"
+                    return True
+            if method == "get_wheel_setting" and isinstance(result, dict):
+                if not self.state.cfg.get("filter_order"):
+                    self.capture.set_filter_names(result.get("names"))
+            if method == "get_wheel_position":
+                if o.filter_moving or (o.filter_at and o.filter_at > requested_at):
+                    return True
+                if self.capture.observe_filter(result):
+                    o.filter_at, o.filter_source, o.app_filter = now, "wheel", None
+                    self.capture_alerts(now)
+                    return True
+            return False
+
+    def note_readings(self, args):
+        """Record an initial reading from the ASIAIR display, without generating device events."""
+        position, label = args.get("position"), args.get("filter")
+        if (self.demo or not self.state.connesso_camera or
+                (position is None and label is None) or
+                (position is not None and steps(position) is None) or
+                (label is not None and label not in DEMO_WHEEL)):
+            raise ValueError("Check the ASIAIR connection and readings.")
+        o = self.optics
+        if (position is not None and (o.focus_source not in (None, "app") or o.focus_moving or self.state.af)
+                or label is not None and (o.filter_source not in (None, "app") or o.filter_moving)):
+            raise ValueError("New hardware data arrived. Check the latest readings.")
+        now = time.time()
+        if position is not None:
+            o.focus(position, now, "app")
+        if label is not None:
+            o.app_filter = (self.capture.initial_filter(label), label)
+            o.filter_at, o.filter_source = now, "app"
+
     def link(self, name, connected):
         s = self.state
         with s.lock:
@@ -353,7 +443,7 @@ class Session:
                         s.flip_manuale.pop("lato_cambiato", None)
                 else:
                     s.camera.clear()
-                    self.capture = Capture()
+                    self.reset_camera()
                     self.resumed_frame = False
 
     def ingest(self, name, event, raw=b"", *, at=None):
@@ -371,9 +461,15 @@ class Session:
                 s.da_guida(event)
             else:
                 kind = event.get("Event")
+                now = time.time() if at is None else at
+                event = self.optics.focuser_event(event, now)
+                if kind in ("CloseEFW", "OpenEFW") and event.get("state") == "complete":
+                    self.capture.forget_wheel()
+                    self.optics.clear_filter()
                 if kind in ("Sequence", "Exposure", "SaveImage", "WheelMove"):
-                    now = time.time() if at is None else at
+                    before = self.capture.active_filter()
                     self.capture.ingest(event, now)
+                    self.optics.filter_event(event, before, self.capture.active_filter(), now)
                     if kind in ("Sequence", "Exposure"):
                         self.sync_exposure(now)
                     self.capture_alerts(now)
@@ -416,12 +512,14 @@ class Session:
                 and 0 <= now - saved["time"] < 20
                 and self.capture.restore(saved.get("run"), now)):
             run = self.capture.snapshot(now)
+            if run["filter_name"] or run["filter_position"] is not None:
+                self.optics.filter_at, self.optics.filter_source = (run["started"], "camera")
             self.state.camera.update(posa_inizio=run["started"], posa_s=run["duration"], gain=run["gain"])
             self.resumed_frame = True
 
     def simulate_filter(self, name):
         """Replay a wheel change, including when previewing the same label again."""
-        filters = tuple(SPOKEN_FILTERS)
+        filters = DEMO_WHEEL
         if name not in filters:
             raise ValueError("Choose a simulator filter.")
         self.demo_frame = 0
@@ -470,6 +568,7 @@ class Session:
         # generate a false focus failure or change the pier side later.
         if self.demo_phase == "autofocus":
             self.state.af = None
+            self.optics.focus_moving = False
             self.state.evento("Simulated autofocus cancelled", "af")
         self.demo_next_at = self.demo_phase = self.demo_phase_start = None
         self.ingest("guida", dict(jsonrpc="2.0", method="get_app_state", result="Guiding"))
@@ -504,7 +603,7 @@ class Session:
         if phase == "filter" or (phase == "exposing" and not self.demo_frame):
             label = DEMO_FILTERS[self.demo_frame // DEMO_PER_FILTER]
             self.ingest("camera", dict(Event="WheelMove", state="complete",
-                                       position=tuple(SPOKEN_FILTERS).index(label), filter_name=label), at=at)
+                                       position=DEMO_WHEEL.index(label), filter_name=label), at=at)
         if phase == "exposing":
             self.demo_frame += 1
             self.ingest("camera", self.demo_progress(finished=False), at=at)
@@ -517,6 +616,7 @@ class Session:
         elif phase in ("autofocus", "flip"):
             self.ingest("guida", dict(jsonrpc="2.0", method="get_app_state", result="Paused"))
             if phase == "autofocus":
+                self.focus_best = 5940 + 11 * (self.demo_frame // DEMO_PER_FILTER)
                 self.ingest("camera", dict(Event="AutoFocus", state="start"))
             else:
                 self.demo_flip_notice("Meridian flip started.")
@@ -541,7 +641,7 @@ class Session:
             elif self.demo_phase == "dither_settling":
                 self.ingest("guida", dict(Event="SettleDone", Status=0))
             elif self.demo_phase == "autofocus":
-                self.ingest("camera", dict(Event="AutoFocus", state="complete"))
+                self.finish_demo_focus(at)
                 self.ingest("guida", dict(jsonrpc="2.0", method="get_app_state", result="Guiding"))
                 # Skip the live camera's long recovery interval in this accelerated example.
                 self.state.assest_fino = at
@@ -552,15 +652,24 @@ class Session:
                 return
             self.begin_demo_phase(phase, at, duration)
 
+    def finish_demo_focus(self, now):
+        self.ingest("camera", dict(Event="AutoFocus", state="complete",
+                                   result={"last_point": [self.focus_best, 1.6]}), at=now)
+
     def simulate(self, now):
         """Exercise the real event handlers without network access or telescope control."""
         self.advance_demo_run(now)
         if self.focus_end and now >= self.focus_end:
-            self.ingest("camera", dict(Event="AutoFocus", state="complete"))
+            self.finish_demo_focus(now)
             self.focus_end = 0
         if now < self.next_frame:
             return
         self.next_frame = now + 1
+        if self.demo_phase == "autofocus" or self.focus_end:
+            began = self.demo_phase_start if self.demo_phase == "autofocus" else self.focus_end - 7
+            offset = (90, 45, 0, -45, -90, -45, -12)[min(6, max(0, int(now - began)))]
+            self.ingest("camera", dict(Event="FocuserMove", state="working",
+                                       current=self.focus_best + offset), at=now)
         paused = self.demo_phase in ("autofocus", "flip")
         for method, result in (("get_app_state", "Paused" if paused else "Guiding"), ("scope_get_pierside", self.side),
                                ("scope_get_horiz_coord", [52 + 0.003 * self.state.n % 12, 180.2])):
@@ -624,6 +733,7 @@ class Session:
             s.resolve_mount()  # Expire old coordinates even between monitoring ticks.
             data = s.snapshot(frame, event)
             data["run"] = self.capture.snapshot(data["t"]) if s.connesso_camera else None
+            data["optics"] = self.optics.snapshot(self.capture)
             if self.demo:
                 data["demo_running"] = self.demo_next_at is not None
                 data.update(demo_phase=self.demo_phase, demo_phase_start=self.demo_phase_start,
@@ -730,6 +840,11 @@ class Monitor:
                 s = session.state
                 if session.demo:
                     s.cfg.update({k: v for k, v in clean.items() if k not in ("lat", "lon", "ip", "location_set")})
+                elif "filter_order" in clean:
+                    session.capture.set_filter_names(list(clean["filter_order"]))
+                    if session.optics.app_filter:
+                        label = session.optics.app_filter[1]
+                        session.optics.app_filter = session.capture.initial_filter(label), label
                 if not s.cfg["location_set"]:
                     s.oggetto = None
                 s.notte = None
@@ -763,7 +878,9 @@ class Monitor:
                 if (session.demo and session.demo_next_at is not None
                         and action in ("focus", "side", "flip", "filter", "autorun", "run")):
                     raise ValueError("Stop the simulated Autorun first.")
-                if action == "pause":
+                if action == "readings":
+                    session.note_readings(args)
+                elif action == "pause":
                     s.pausa = not s.pausa
                     self.voice.muted = s.pausa or not s.cfg["voce"]
                     s.evento("Alerts paused" if s.pausa else "Alerts resumed", "pausa" if s.pausa else "ok")
@@ -784,6 +901,7 @@ class Monitor:
                     s.notte = s.flip_avvisato = None
                     s.evento("Flip forecast cleared" if not s.oggetto else "Flip forecast set from the current pointing")
                 elif action == "focus" and session.demo:
+                    session.focus_best = session.optics.focus_position + 4
                     session.ingest("camera", dict(Event="AutoFocus", state="start"))
                     session.focus_end = time.time() + 7
                 elif action == "side" and session.demo:

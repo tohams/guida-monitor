@@ -33,6 +33,14 @@ The **Current run** panel appears when the ASIAIR sends capture events. It shows
 
 The countdown uses the exposure start and duration. Only camera events advance the completed count. **Sequence** means the device has not yet identified the capture mode. A new connection during an exposure may have to wait for the next frame. During a quick Mac service restart the panel can resume an unexpired exposure from the same device, marked **Estimated** until fresh camera data arrives. A camera disconnect clears progress. The panel is read-only.
 
+## Focuser position and active filter
+
+The card above **Guiding** stays visible between exposures. Focuser position is in motor steps. It shows the most recent measured position during a move or autofocus, then the final focus result when available. The filter shows **Changing** while the wheel turns. Slot numbers start at 1.
+
+In **Settings → Filter wheel**, enter one letter per slot in order. For example, `LRGBSHO` assigns SII, Ha and OIII to slots 5, 6 and 7. Leave the field blank to use the wheel's reported names or labels learned from captures.
+
+Some ASIAIR versions send readings only when the equipment changes. **Reported** gives the time an update reached the monitor. If the card is still waiting, the pencil lets you copy either reading from the ASIAIR app. **Recorded** marks a value you entered on the Mac. The next device reading takes precedence. A camera disconnect clears both values. Recording a value does not move equipment or trigger a voice alert.
+
 ## Pointing and Moon angle
 
 The **Mount** card follows the telescope. Drag to rotate the view, or use the expand button for a closer look. **Reset view** only changes the viewing angle. Pick the equipment in **Settings → Mount preview**. Options include the William Optics CAT 91 WIFD in three finishes, Pier Mount 90 and ZWO AM5 with an optional single black 5 kg counterweight centered on the bar. The model is illustrative and cannot predict clearance.
@@ -66,7 +74,7 @@ The agent runs under your login account. A previously active live session starts
 
 - The LaunchAgent is stored at ~/Library/LaunchAgents/local.guida.monitor.plist.
 - Settings, guide CSV files and HTML reports are under ~/Library/Application Support/Guida Monitor/data. The logs folder alongside data contains stdout.log and stderr.log.
-- The dashboard listens only on 127.0.0.1. Use it from this Mac. It has no shared network login. Do not expose or forward port 8765 publicly. The monitor reads two ASIAIR streams, asking for guiding state, mount location, equatorial and horizontal coordinates and pier side on port 4400 and receiving imager events with a read-only connection check every eight seconds on port 4700. It never moves the mount or changes ASIAIR settings.
+- The dashboard listens only on 127.0.0.1. Use it from this Mac. It has no shared network login. Do not expose or forward port 8765 publicly. The monitor reads guiding state, mount location, equatorial and horizontal coordinates and pier side on port 4400. On port 4700 it receives imager events, checks the connection every eight seconds and requests focuser and wheel readings. It repeats only the position queries that receive a response. It never moves the mount or changes ASIAIR settings.
 - If the feeds stay disconnected, check the device IP, Wi-Fi and **System Settings → Privacy & Security → Local Network → Python**. The exact name depends on your Python installation. Firmware and hardware affect which telemetry is available.
 
 ## Development

@@ -141,6 +141,33 @@ input::placeholder{color:#8196ad}
 }
 .livegrid{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(330px,1fr);gap:16px}
 article{padding:22px 24px;border-radius:15px}
+#optics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) auto;align-items:center;gap:24px;margin-bottom:16px;padding-block:16px}
+.optic{display:flex;align-items:center;gap:12px;min-width:0}
+.optic+.optic{border-left:1px solid var(--edge);padding-left:24px}
+.optic h2{font-size:15px;letter-spacing:0}
+.optic small{font-size:12px}
+.optic [data-icon]{color:var(--mint);background:#16322f;width:36px;height:36px;border-radius:10px}
+.optic [data-icon=wheel]{color:var(--purple);background:#26243f}
+.optic strong{display:flex;gap:6px;align-items:baseline;margin-left:auto;font-size:24px;font-weight:600;letter-spacing:-.4px}
+#focusUnits{font-size:13px;font-weight:500;letter-spacing:0}
+#activeFilter{display:block;min-width:0;max-width:48%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mint)}
+#activeFilter:is([data-filter=Ha],[data-filter=R]){color:#ff908a}
+#activeFilter[data-filter=SII]{color:var(--amber)}
+#activeFilter:is([data-filter=B],[data-filter=OIII]){color:#78caff}
+#activeFilter:is([data-filter=L],[data-filter=""]){color:var(--text)}
+#noteReadings{margin:-6px -10px -6px -12px}
+@media(max-width:980px){
+ #optics{gap:16px;padding-inline:16px}.optic+.optic{padding-left:16px}
+ .optic [data-icon]{display:none}.optic strong{font-size:21px}
+}
+@media(max-width:760px){
+ #optics{position:relative;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:14px 16px}
+ .optic{display:grid;grid-template-rows:auto auto auto;gap:2px;align-self:start}
+ .optic+.optic{padding-left:12px}
+ .optic>div{display:contents}.optic h2{font-size:13px}.optic strong{grid-row:2;margin:0}
+ .optic small{font-size:11px}.optic #activeFilter{max-width:100%}
+ #noteReadings{position:absolute;top:4px;right:3px;margin:0;width:32px;height:32px}
+}
 .segments{gap:2px;background:#08121f;border-radius:8px;padding:3px}
 .segments button{padding:5px 12px;background:none;border:none;color:var(--muted);font-size:13px;border-radius:6px}
 .segments button[aria-pressed=true]{background:#233446;color:var(--text)}

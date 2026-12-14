@@ -184,6 +184,124 @@ class WebMonitorTests(unittest.TestCase):
             session.ingest("camera", dict(Event="AutoFocus", state="fail"))
             self.assertEqual(messages[-1][0], "Autofocus failed")
 
+    def test_optics_uses_current_focus_position_and_preserves_valid_zero(self):
+        self.replace(wm.Session, "loop", lambda session: None)
+        session = self.start()
+
+        def move(state, **fields):
+            session.ingest("camera", dict(Event="FocuserMove", state=state, **fields))
+            return session.snapshot(0, 0)["optics"]
+
+        with patch.object(wm.time, "time", return_value=1_800_000_000.) as clock:
+            moving = move("working", current=3172, target=3200)
+            self.assertEqual(moving["focus_position"], 3172)
+            self.assertTrue(moving["focus_moving"])
+            self.assertEqual(moving["focus_at"], clock.return_value)
+            clock.return_value += 1
+            finished = move("complete", current=3199, target=3200)
+            self.assertEqual(finished["focus_position"], 3199)
+            self.assertFalse(finished["focus_moving"])
+            self.assertEqual(finished["focus_at"], clock.return_value)
+            self.assertEqual(move("complete", position=3210)["focus_position"], 3210)
+            clock.return_value += 1
+            for invalid in (None, True, -1, 3.5, "bad", [], {}):
+                with self.subTest(current=invalid):
+                    reading = move("complete", current=invalid, target=3600)
+                    self.assertEqual(reading["focus_position"], 3210)
+                    self.assertEqual(reading["focus_at"], clock.return_value - 1)
+            self.assertEqual(move("complete", current=0, target=50)["focus_position"], 0)
+
+    def test_optics_uses_latest_autofocus_sample_then_final_position(self):
+        self.replace(wm.Session, "loop", lambda session: None)
+        session = self.start()
+        session.ingest("camera", dict(Event="AutoFocus", state="start"))
+        # The lowest HFR belongs to the first sample, not the most recent one.
+        points = [[2610, 1.2], [2650, 1.7], [2690, 2.5]]
+        session.ingest("camera", dict(Event="AutoFocus", state="working", result=dict(points=points)))
+        self.assertEqual(session.snapshot(0, 0)["optics"]["focus_position"], 2690)
+        session.ingest("camera", dict(Event="AutoFocus", state="complete",
+                                      result=dict(points=points, last_point=[2624, 1.1])))
+        final = session.snapshot(0, 0)
+        self.assertEqual(final["optics"]["focus_position"], 2624)
+        self.assertFalse(final["optics"]["focus_moving"])
+        self.assertIsNone(final["af_da"])
+
+    def test_optics_without_a_run_and_camera_disconnect(self):
+        self.replace(wm.Session, "loop", lambda session: None)
+        session = self.start()
+        session.ingest("camera", dict(Event="WheelMove", state="working", target=0))
+        self.assertTrue(session.snapshot(0, 0)["optics"]["filter_moving"])
+        session.ingest("camera", dict(Event="WheelMove", state="complete", position=0, filter_name="H"))
+        session.ingest("camera", dict(Event="FocuserMove", state="working", current=4280, target=4310))
+        snap = session.snapshot(0, 0)
+        self.assertIsNone(snap["run"])
+        optics = snap["optics"]
+        self.assertEqual((optics["filter_position"], optics["filter_name"]), (0, "Ha"))
+        self.assertFalse(optics["filter_moving"])
+        self.assertIsNotNone(optics["filter_at"])
+        self.assertEqual(optics["focus_position"], 4280)
+        session.link("camera", False)
+        for connected in (False, True):
+            if connected:
+                session.ingest("camera", dict(Event="Temperature", value=-12))
+            cleared = session.snapshot(0, 0)["optics"]
+            for key in ("focus_position", "focus_at", "filter_position", "filter_name", "filter_at"):
+                self.assertIsNone(cleared[key], key)
+            self.assertFalse(cleared["focus_moving"])
+            self.assertFalse(cleared["filter_moving"])
+
+    def test_optics_polls_are_read_only_and_matched_by_request(self):
+        self.replace(wm.Session, "loop", lambda session: None)
+        session = self.start()
+        wire = Mock()
+        events = [
+            dict(Event="Version", firmware_ver_string="15.71"),
+            dict(id=99, method="get_wheel_position", result=6),
+            dict(id=1, method="get_focuser_info", code=0, result=dict(position=5081, state="idle")),
+            dict(id=2, method="get_wheel_setting", result=dict(names=list("LRGBSHO"))),
+            dict(id=3, method="get_wheel_position", result=5),
+            dict(id=3, method="get_wheel_position", result=4),
+        ]
+        wire.recv.side_effect = [b"".join(json.dumps(e).encode() + b"\n" for e in events), b""]
+        session.feeds[1].read(wire)
+        self.assertEqual([json.loads(sent.args[0])["method"] for sent in wire.sendall.call_args_list],
+                         ["get_focuser_info", "get_wheel_setting", "get_wheel_position"])
+        o = session.snapshot(0, 0)["optics"]
+        self.assertEqual((o["focus_position"], o["filter_name"]), (5081, "Ha"))
+        self.assertIsNone(session.snapshot(0, 0)["run"])
+        self.assertFalse(self.monitor.voice.messages)
+        session.ingest("camera", dict(Event="WheelMove", state="complete", position=6))
+        session.optics_reply("get_wheel_position", 3, o["filter_at"] - 1)
+        self.assertEqual(session.snapshot(0, 0)["optics"]["filter_name"], "OIII")
+        self.assertEqual(len(self.monitor.voice.messages), 1)
+
+    def test_optics_recorded_readings_yield_to_hardware_and_never_move_devices(self):
+        self.replace(wm.Session, "loop", lambda session: None)
+        self.monitor.command("settings", dict(filter_order="l,r,g,b,s,h,o"))
+        self.assertEqual(self.monitor.cfg["filter_order"], "LRGBSHO")
+        with self.assertRaises(ValueError):
+            self.monitor.command("settings", dict(filter_order="1,2,3"))
+        session = self.start()
+        session.ingest("camera", dict(Event="Temperature", value=-5))
+        self.command("readings", position=0, filter="Ha")
+        o = session.snapshot(0, 0)["optics"]
+        self.assertEqual((o["filter_position"], o["filter_name"], o["filter_source"]), (5, "Ha", "app"))
+        self.assertEqual((o["focus_position"], o["focus_source"]), (0, "app"))
+        self.assertFalse(self.monitor.voice.messages)
+        self.assertIsNone(session.snapshot(0, 0)["run"])
+        session.ingest("camera", dict(Event="WheelMove", state="complete", position=4))
+        session.ingest("camera", dict(Event="FocuserMove", state="complete", current=5002))
+        o = session.snapshot(0, 0)["optics"]
+        self.assertEqual((o["focus_position"], o["filter_name"]), (5002, "SII"))
+        self.assertEqual(self.monitor.voice.messages, [("Filter changed to sulfur two.", "ding")])
+        with self.assertRaises(ValueError):
+            self.command("readings", position=421, filter="L")
+        for kind in ("CloseEAF", "CloseEFW"):
+            session.ingest("camera", dict(Event=kind, state="complete"))
+        cleared = session.snapshot(0, 0)["optics"]
+        self.assertIsNone(cleared["filter_name"])
+        self.assertIsNone(cleared["focus_position"])
+
     def test_lost_connections_invalidate_telemetry_and_rebaseline_pier(self):
         session = self.start()
         s = session.state
@@ -353,6 +471,37 @@ class WebMonitorTests(unittest.TestCase):
                 return session.snapshot(0, 0)
 
         return tick
+
+    def test_simulator_optics_visible_before_a_run_and_after_filter_preview(self):
+        tick = self.timed_demo()
+        initial = tick(0)["optics"]
+        self.assertIsInstance(initial["focus_position"], int)
+        self.assertEqual(initial["filter_name"], "L")
+        self.assertIsNotNone(initial["filter_position"])
+        self.command("filter", filter="SII")
+        preview = tick()
+        self.assertIsNone(preview["run"])
+        self.assertEqual(preview["optics"]["filter_name"], "SII")
+        self.assertNotEqual(preview["optics"]["filter_position"], initial["filter_position"])
+        self.assertEqual(preview["optics"]["focus_position"], initial["focus_position"])
+
+    def test_timed_demo_updates_focus_position_under_the_active_filter(self):
+        tick = self.timed_demo()
+        self.command("run")
+        tick(14)
+        positions = set()
+        for _ in range(4):
+            snap = tick()
+            self.assertEqual(snap["demo_phase"], "autofocus")
+            optics = snap["optics"]
+            self.assertEqual(optics["filter_name"], "OIII")
+            self.assertIsInstance(optics["focus_position"], int)
+            positions.add(optics["focus_position"])
+        self.assertGreater(len(positions), 1)
+        finished = tick()
+        self.assertIsNone(finished["af_da"])
+        self.assertFalse(finished["optics"]["focus_moving"])
+        self.assertEqual(finished["optics"]["filter_name"], "OIII")
 
     def test_timed_demo_repeats_all_phases_and_announces_each_change_once(self):
         tick = self.timed_demo()

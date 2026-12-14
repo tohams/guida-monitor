@@ -3,6 +3,9 @@ const $ = id => document.getElementById(id);
 const text = (id, value) => { if ($(id).textContent !== value) $(id).textContent = value; };
 const visible = (id, show) => { $(id).hidden = !show; };
 const icons = {
+  focus:"M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m13-5v3a2 2 0 0 1-2 2h-3M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M12 12h.01",
+  wheel:"M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M14.4 7a2.4 2.4 0 1 1-4.8 0 2.4 2.4 0 0 1 4.8 0M10 15a2.4 2.4 0 1 1-4.8 0 2.4 2.4 0 0 1 4.8 0M18.8 15a2.4 2.4 0 1 1-4.8 0 2.4 2.4 0 0 1 4.8 0",
+  pencil:"M4 16 16 4q2-2 4 0t0 4L8 20l-5 1 1-5Zm10-10 4 4",
   expand: "M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6",
   moon: "M21 14A9 9 0 0 1 10 3a9.5 9.5 0 1 0 11 11Z",
   settings: "M4 6h8m4 0h4M4 12h3m4 0h9M4 18h10m4 0h2M16 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M11 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
@@ -84,6 +87,7 @@ function display(){
   $('sessionTab').setAttribute('aria-current',reports?'false':'page');
   $('reportsTab').setAttribute('aria-current',reports?'page':'false');
   if (!session && $('rigView').open) $('rigView').close();
+  if ($('readings').open && $('readings').dataset.session!==session?.id) $('readings').close();
   if (reports) return;
   if (session) { renderSession(); return; }
   const v=state.voice;
@@ -272,10 +276,36 @@ function renderDemo(s){
     step.lastChild.textContent=count+'/'+plan.per_filter;
   });
 }
+function renderOptics(s){
+  const o=s.optics || {};
+  const waiting=s.conn.camera?'Awaiting ASIAIR':'Camera offline';
+  const detail=(when,source)=>{
+    if(!when)return waiting;
+    if(s.demo)return 'Simulated';
+    return (source==='app'?'Recorded':source==='sample'?'AF sample':source==='autofocus'?'Autofocus':'Reported')+' · '+clock(when);
+  };
+  const hasSteps=Number.isInteger(o.focus_position);
+  text('focusPosition',hasSteps?o.focus_position.toLocaleString():'—');
+  visible('focusUnits',hasSteps);
+  text('focusStatus',s.af_da?'Autofocus running':o.focus_moving?'Moving':detail(o.focus_at,o.focus_source));
+  const slot=Number.isInteger(o.filter_position)?'Slot '+(o.filter_position+1):'';
+  text('activeFilter',o.filter_moving?'Changing':o.filter_name || slot || '—');
+  $('activeFilter').dataset.filter=o.filter_name || '';
+  $('activeFilter').title=o.filter_name || '';
+  text('filterStatus',o.filter_moving?'Wheel moving':
+    [o.filter_name && slot,detail(o.filter_at,o.filter_source)].filter(Boolean).join(' · '));
+  const manual=s.conn.camera && !s.demo;
+  const f=$('readingsForm').elements;
+  f.position.disabled=!manual || !!(s.af_da || o.focus_moving || o.focus_source && o.focus_source!=='app');
+  f.filter.disabled=!manual || !!(o.filter_moving || o.filter_source && o.filter_source!=='app');
+  visible('noteReadings',!f.position.disabled || !f.filter.disabled);
+  if(f.position.disabled && f.filter.disabled && $('readings').open)$('readings').close();
+}
 function renderSession(){
   const s=session, c=s.camera, m=s.mount, v=state.voice, r=s.rms;
   text('mode',s.demo?'Simulator':'ASIAIR   ·   '+s.cfg.ip);
   renderRun(s);
+  renderOptics(s);
   const waiting=s.monitor==='waiting' || (!s.n && s.monitor==='ferma');
   const looping=s.app_state==='Looping';
   let headline=s.monitor==='guida' && s.livello?'High guiding error':labels[s.monitor] || s.monitor;
@@ -467,6 +497,21 @@ for(const b of document.querySelectorAll('[data-minutes]')) b.onclick=()=>{
   for(const option of document.querySelectorAll('[data-minutes]')) option.setAttribute('aria-pressed',String(option===b));
   plot();
 };
+$('noteReadings').onclick=()=>{
+  const f=$('readingsForm');
+  f.reset();
+  $('readings').dataset.session=session.id;
+  for(const name of ['position','filter'])f.elements[name].parentElement.hidden=f.elements[name].disabled;
+  $('readings').showModal();
+};
+$('readingsForm').onsubmit=async e=>{
+  e.preventDefault();
+  const f=e.target.elements, data={};
+  if(!f.position.disabled && f.position.value)data.position=Number(f.position.value);
+  if(!f.filter.disabled && f.filter.value)data.filter=f.filter.value;
+  if(!Object.keys(data).length)return toast('Enter at least one reading.');
+  if(await action('readings',data))$('readings').close();
+};
 function showSettings(){
   if(!settings)return;
   const f=$('preferences').elements;
@@ -484,7 +529,7 @@ $('preferences').onsubmit=async e=>{
   e.preventDefault();const data={};
   for(const input of e.target.elements){
     if(!input.name)continue;
-    data[input.name]=input.type==='checkbox'?input.checked:input.type==='select-one'?input.value:Number(input.value);
+    data[input.name]=input.type==='checkbox'?input.checked:['select-one','text'].includes(input.type)?input.value:Number(input.value);
   }
   const lat=e.target.elements.lat.value, lon=e.target.elements.lon.value;
   if(Boolean(lat)!==Boolean(lon))return toast('Enter both coordinates or leave both blank.');

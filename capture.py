@@ -95,7 +95,8 @@ class Capture:
         self._data = None
         self._sequence = False
         self._ignore_exposure = False
-        self._wheel = None
+        self._active = (None, None)
+        self._filter_names = {}
         self._wheel_moved = False
         self._last_filter = (None, None)
         self._filter_due = None
@@ -105,16 +106,75 @@ class Capture:
         self._gaps = deque(maxlen=7)
         self._last_shot = None
 
+    def active_filter(self):
+        """Current zero-based wheel slot and label, independent of the last run."""
+        return self._active
+
+    def _slot_name(self, position):
+        return self._labels.get(position) or self._filter_names.get(position)
+
+    def initial_filter(self, label):
+        """Baseline the next alert from an app reading, separate from exposure data."""
+        slots = [slot for slot in self._filter_names if self._slot_name(slot) == label]
+        position = slots[0] if len(slots) == 1 else None
+        self._last_filter = position, label
+        return position
+
+    def forget_wheel(self):
+        """The wheel connection ended. Keep any recorded exposure history."""
+        self._active = self._last_filter = (None, None)
+        self._labels.clear()
+        self._filter_due = None
+        self._wheel_moved = False
+
+    def set_filter_names(self, names):
+        """Replace the slot-name table without moving the wheel or starting a run."""
+        if not isinstance(names, list):
+            return False
+        self._filter_names = {i: _filter_label(value) for i, value in enumerate(names)}
+        position, _ = self._active
+        if position is not None:
+            self._active = position, self._slot_name(position)
+            if self._data and self._data["state"] not in _END:
+                self._data["filter_name"] = self._active[1]
+        return True
+
+    def observe_filter(self, position, name=None):
+        """Accept a confirmed wheel reading. An unchanged poll is not a move."""
+        label = _filter_label(name)
+        slot = _count(position)
+        if slot is None and (position is not None or not label):
+            return False
+        old_slot, old_name = self._active
+        if label and slot is not None:
+            self._labels[slot] = label
+        label = label or self._slot_name(slot)
+        if slot is not None and slot == old_slot:
+            label = label or old_name
+        if (slot, label) == self._active:
+            return True
+        if (slot is None or (old_slot is not None and slot != old_slot)
+                or (old_slot is None and old_name and old_name != label)):
+            self._wheel_moved = True
+        self._active = slot, label
+        if self._data and self._data["state"] not in _END:
+            self._data.update(filter_position=slot, filter_name=label)
+        return True
+
     def _new(self, mode, now):
         self._reported_complete = False
         self._gaps.clear()
         self._last_shot = self._shot_identity = self._pending_save = None
         self._group_labels.clear()
+        # A label learned from a previous file alone does not identify a new
+        # exposure. Keep a confirmed wheel move that preceded this run.
+        if self._active[0] is None and not self._wheel_moved:
+            self._active = None, None
         self._data = dict(mode=mode, target="", state="unknown", frame=None,
                           total=None, completed=None, group=None, groups=None,
                           group_frame=None, group_total=None, frame_type="",
-                          started=None, duration=None, gain=None, filter_position=self._wheel,
-                          filter_name=self._labels.get(self._wheel), run_started=now, updated=now)
+                          started=None, duration=None, gain=None, filter_position=self._active[0],
+                          filter_name=self._active[1], run_started=now, updated=now)
 
     def _label(self, label):
         d = self._data
@@ -124,6 +184,7 @@ class Capture:
                 self._labels[d["filter_position"]] = label
             if d["group"] is not None:
                 self._group_labels[str(d["group"])] = label
+        self._active = d["filter_position"], d["filter_name"]
 
     def _record_start(self, now):
         d = self._data
@@ -162,11 +223,11 @@ class Capture:
             d[key] = _count(data.get(key), minimum=1)
         for key in ("completed", "filter_position"):
             d[key] = _count(data.get(key))
-        self._wheel = d["filter_position"]
+        d["filter_name"] = self._slot_name(d["filter_position"])
         self._group_labels = {k: _filter_label(v) for k, v in _obj(data.get("group_filters")).items()
                               if isinstance(k, str) and k.isdigit() and _filter_label(v)}
         self._label(_explicit_label(data) or self._group_labels.get(str(d["group"])))
-        self._last_filter = (self._wheel, d["filter_name"])
+        self._last_filter = self._active
         gap = _num(data.get("frame_gap"))
         if gap is not None and gap < 90:
             self._gaps.append(gap)
@@ -179,20 +240,21 @@ class Capture:
         kind = event.get("Event")
         action = _text(event.get("state")).lower()
         if kind == "WheelMove" and action == "complete":
-            position = _count(event.get("position"))
-            name = _explicit_label(event)
-            if position is None and not name:
-                return
-            if name and position is not None:
-                self._labels[position] = name
-            self._wheel = position
-            self._wheel_moved = True
-            if self._data:
-                self._data.update(filter_position=position, filter_name=name or self._labels.get(position))
+            self.observe_filter(event.get("position"), _explicit_label(event))
             return
         if kind == "SaveImage":
             d = self._data
-            if not d or self._ignore_exposure or action != "complete":
+            if self._ignore_exposure or action != "complete":
+                return
+            label = _explicit_label(event) or _saved_label(event)
+            if not d:
+                # Joined between frames. A filename can identify the filter but
+                # cannot supersede a more recent wheel reading.
+                if label and not self._wheel_moved:
+                    if self._active[0] is None:
+                        self._active = None, label
+                    elif not self._active[1]:
+                        self.observe_filter(self._active[0], label)
                 return
             path = event.get("fullname")
             if d["mode"] == "Sequence" and isinstance(path, str) and "/autorun/" in path.lower():
@@ -200,15 +262,18 @@ class Capture:
             # A save often arrives after the following exposure has started.
             # Do not carry the preceding wheel slot or target into the next group.
             prior, self._pending_save = self._pending_save, None
-            if prior and prior != (d["target"], d["group"], d["filter_position"]):
+            if (self._wheel_moved or self._active[0] != d["filter_position"]
+                    or (prior and prior != (d["target"], d["group"], d["filter_position"]))):
                 return
             if not d["filter_name"]:
-                self._label(_explicit_label(event) or _saved_label(event))
+                self._label(label)
             return
         if kind not in ("Sequence", "Exposure"):
             return
         if action == "reset" and kind == "Sequence":
+            names = self._filter_names
             self.__init__()
+            self._filter_names = names
             return
         # Ignore progress keepalives and firmware-specific notices. Only a known
         # transition can end an exposure or supersede the current frame.
@@ -246,28 +311,27 @@ class Capture:
         if new_target:
             self._group_labels.clear()
         changed = new_target or (index and d["group"] and index != d["group"])
+        position, label = self._active
         if changed and not self._wheel_moved:
             # A dropped wheel event must not associate a new filter with the old slot.
-            self._wheel = None
+            position = label = None
         if (name and name != d["target"]) or (index and index != d["group"]):
-            d.update(group_frame=None, group_total=None, frame_type="", filter_position=self._wheel)
+            d.update(group_frame=None, group_total=None, frame_type="")
         if name:
             d["target"] = name
         d["group"] = index or d["group"]
         d["groups"] = _count(seq.get("total"), d["groups"], minimum=1)
         d["frame_type"] = (_text(seq.get("current_type")) or _text(event.get("frame_type"))
                            or _text(progress.get("frame_type")) or d["frame_type"])
-        d["filter_position"] = _count(seq.get("filter_position"), event.get("filter_position"),
-                                      seq.get("filter_pos"), d["filter_position"])
-        if changed or d["filter_position"] != self._wheel:
-            d["filter_name"] = None
-        self._wheel = d["filter_position"]
-        if not d["filter_name"]:
-            d["filter_name"] = self._labels.get(self._wheel)
-        planned = self._group_labels.get(str(d["group"]))
-        if planned and not d["filter_name"] and (changed or not self._wheel_moved):
-            d["filter_name"] = planned
-        self._label(_explicit_label(seq, group, target, event))
+        # A late completion may describe the old slot after the wheel has moved.
+        if d["state"] not in _END and not (self._wheel_moved and action in ("frame_complete", "complete")):
+            slot = _count(seq.get("filter_position"), event.get("filter_position"),
+                          seq.get("filter_pos"), position)
+            d["filter_position"] = slot
+            d["filter_name"] = label if slot == position else self._slot_name(slot)
+            if not d["filter_name"] and (changed or not self._wheel_moved):
+                d["filter_name"] = self._group_labels.get(str(d["group"]))
+            self._label(_explicit_label(seq, group, target, event))
         if action == "frame_complete":
             self._pending_save = self._shot_identity or (d["target"], d["group"], d["filter_position"])
         if state in ("paused", "failed", "stopped"):
@@ -313,25 +377,26 @@ class Capture:
                      gain=_num(event.get("gain")), state="exposing",
                      filter_position=_count(event.get("filter_position"), event.get("filter_pos"),
                                             d["filter_position"]))
-            if d["filter_position"] != self._wheel:
-                self._wheel = d["filter_position"]
-                d["filter_name"] = (self._labels.get(self._wheel)
+            if d["filter_position"] != old_position:
+                d["filter_name"] = (self._slot_name(d["filter_position"])
                                     or (d["filter_name"] if old_position is None else None))
             self._wheel_moved = False
             self._label(_explicit_label(event))
             self._record_start(now)
         elif d["state"] not in _END and d["state"] != "paused":
+            if action == "complete":
+                self._pending_save = self._shot_identity
             d["started"] = None
             d["state"] = "between" if self._sequence and action == "complete" else state
         d["updated"] = now
 
     def take_filter_changes(self, now, wait_for_name=True):
         """Consume confirmed changes. A wheel move can precede its label by a few events."""
-        position = self._wheel
-        name = self._data["filter_name"] if self._data else self._labels.get(position)
+        position, name = self._active
         old_position, old_name = self._last_filter
         moved = position is not None and old_position is not None and position != old_position
-        different = name and old_name and name.casefold() != old_name.casefold()
+        different = (name and old_name and name.casefold() != old_name.casefold()
+                     and (position is None or old_position is None))
         changes = []
         if moved:
             if self._filter_due is not None:

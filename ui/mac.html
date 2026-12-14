@@ -114,6 +114,19 @@
         </div>
       </div>
     </article>
+    <article id="optics" aria-label="Focuser and filter">
+      <div class="optic">
+        <span data-icon="focus"></span>
+        <div><h2>Focuser position</h2><small id="focusStatus"></small></div>
+        <strong><span id="focusPosition">—</span><small id="focusUnits" hidden>steps</small></strong>
+      </div>
+      <div class="optic">
+        <span data-icon="wheel"></span>
+        <div><h2>Active filter</h2><small id="filterStatus"></small></div>
+        <strong id="activeFilter">—</strong>
+      </div>
+      <button id="noteReadings" class="icon" aria-label="Record readings from ASIAIR" title="Record readings from ASIAIR" data-icon="pencil" hidden></button>
+    </article>
     <div class="livegrid">
       <article class="plot"><div class="row"><h2>Guiding</h2><div class="row segments" aria-label="Chart range">
         <button data-minutes="2" aria-pressed="true">2m</button><button data-minutes="5">5m</button><button data-minutes="15">15m</button><button data-minutes="30">30m</button></div></div>
@@ -156,6 +169,23 @@
   <canvas id="rigCanvas" aria-label="Telescope pointing. Drag to rotate the view."></canvas>
   <div class="row dialogFoot"><small id="rigStatus"></small><button class="link" id="resetView">Reset view</button></div>
 </dialog>
+<dialog id="readings" aria-labelledby="readingsTitle">
+  <form id="readingsForm">
+    <div class="row dialogHead"><h2 id="readingsTitle">Record ASIAIR readings</h2><button class="icon close" type="button" aria-label="Close" data-icon="close"></button></div>
+    <div class="scroll">
+      <small>Copy the values shown in the ASIAIR app. They stay on this Mac for this connection until a new reading arrives. This never moves the focuser or filter wheel.</small>
+      <div class="fields">
+        <label>Focuser position (steps)<input name="position" type="number" min="0" step="1" max="2147483647" placeholder="Unknown"></label>
+        <label>Active filter<select name="filter">
+          <option value="">Unknown</option>
+          <option>L</option><option>R</option><option>G</option><option>B</option>
+          <option value="SII">S · SII</option><option value="Ha">H · Ha</option><option value="OIII">O · OIII</option>
+        </select></label>
+      </div>
+    </div>
+    <div class="row dialogFoot"><button type="button" class="close">Cancel</button><button class="primary">Record readings</button></div>
+  </form>
+</dialog>
 <dialog id="settings">
   <form id="preferences">
     <div class="row dialogHead"><h2>Settings</h2><button class="icon close" type="button" aria-label="Close settings" data-icon="close"></button></div>
@@ -183,6 +213,11 @@
         <label>Longitude<input name="lon" type="number" step="any" min="-180" max="180" placeholder="−180 to 180"></label>
         <label>Flip after transit (min)<input type="number" name="flip_min" required min="0" max="60"></label>
         <label>Warn ahead (min)<input name="avviso_flip_min" type="number" required min="0" max="60"></label>
+      </div>
+      <hr><h3>Filter wheel</h3>
+      <div class="fields equipment">
+        <label>Filter order from slot 1<input type="text" name="filter_order" autocomplete="off" spellcheck="false" maxlength="36" placeholder="Automatic"></label>
+        <small>One letter per slot. Use L, R, G, B, S (SII), H (Ha) or O (OIII). Leave blank to use names from ASIAIR.</small>
       </div>
       <hr><h3>Mount preview</h3>
       <div class="fields equipment">
